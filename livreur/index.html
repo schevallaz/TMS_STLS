@@ -422,6 +422,31 @@ function suiviClientsMaj(){
 // une fois toutes les preuves envoyées. Un lien rouvert n'affiche plus que « Tournée terminée ». Une remise en tournée par
 // l'exploitation après la fin (remise_tournee) rouvre la tournée.
 var appliCoupee = false, veilleStop = [], coupureMinuteur = null;
+// ---------- position en direct pour la carte de la flotte (TMS) : toutes les 2 minutes pendant la tournée ----------
+var posLiveMinuteur = null, posLiveDernier = 0;
+function posLiveActive(){ return !DEMO && !!token && hasEv('', 'tournee_demarree_livreur') && !tourneeCoupee() && !appliCoupee; }
+async function posLiveEnvoyer(){
+  if(!posLiveActive() || !navigator.geolocation || document.visibilityState === 'hidden') return;
+  if(Date.now() - posLiveDernier < 90000) return;
+  posLiveDernier = Date.now();
+  var r2 = await gpsEssai({ enableHighAccuracy:true, timeout:9000, maximumAge:60000 }, 10000);
+  if(r2.erreur) r2 = await gpsEssai({ enableHighAccuracy:false, timeout:6000, maximumAge:300000 }, 7000);
+  if(r2.erreur) return;
+  gpsDerniere = { latitude:r2.latitude, longitude:r2.longitude, precision:r2.precision, t:Date.now() };
+  var c = compteurs(), etat = hasEv('', 'retour_agence') ? 'retour' : 'en_route';
+  try{
+    if(!firebase.apps.length) return;
+    await firebase.firestore().collection('stls_livreur').doc(token).collection('position').doc('live').set({
+      lat: r2.latitude, lon: r2.longitude, precision: Math.round(r2.precision || 0), le: new Date().toISOString(),
+      faites: (c.livre || 0) + (c.echec || 0), total: S.bls.length, etat: etat });
+  }catch(e){ console.warn('position en direct', e && e.code); }
+}
+function posLiveDemarrer(){
+  if(posLiveMinuteur) return;
+  posLiveMinuteur = setInterval(posLiveEnvoyer, 120000);
+  document.addEventListener('visibilitychange', function(){ if(document.visibilityState === 'visible'){ posLiveDernier = 0; posLiveEnvoyer(); } });
+  posLiveEnvoyer();
+}
 function tourneeCoupee(){
   var fin = dernierEv('tournee_terminee_livreur'); if(!fin) return false;
   var f = String(fin.dateHeureAppareil || '');
@@ -456,7 +481,8 @@ function ecranFinTournee(){
   if(bn) bn.addEventListener('click', function(){ ls(LS_TOKEN, null); location.replace(location.pathname); location.reload(); });
 }
 function render(){
-  if(tourneeCoupee()){ couperAppli(); ecranFinTournee(); return; }
+  if(tourneeCoupee()){ if(posLiveMinuteur){ clearInterval(posLiveMinuteur); posLiveMinuteur = null; } couperAppli(); ecranFinTournee(); return; }
+  if(posLiveActive()) posLiveDemarrer();
   suiviClientsMaj();
   var t = S.tournee, lieux = t.enlevements || [];
   if(!tourneeDemarree()){

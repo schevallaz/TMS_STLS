@@ -1105,7 +1105,9 @@
       .kpi-vue .ic{font-size:24px;line-height:1;}
       .kpi-vue:hover{transform:translateY(-1px);}
       .kpi-vue.on{background:var(--c);color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.18);}
-      .kpi-vue.v-log{--c:#2563eb;--f:#eef3fe;} .kpi-vue.v-fin{--c:#0f9d58;--f:#e9f7ef;} .kpi-vue.v-soc{--c:#e8792e;--f:#fdf1e7;} .kpi-vue.v-todo{--c:#7c3aed;--f:#f3edfd;}
+      .kpi-vue.v-log{--c:#2563eb;--f:#eef3fe;} .kpi-vue.v-fin{--c:#0f9d58;--f:#e9f7ef;} .kpi-vue.v-soc{--c:#e8792e;--f:#fdf1e7;} .kpi-vue.v-todo{--c:#7c3aed;--f:#f3edfd;} .kpi-vue.v-flotte{--c:#0f6b57;--f:#e6f4f0;}
+      .flt-camion{background:none;border:0;} .flt-camion div{display:flex;align-items:center;gap:3px;padding:2px 7px 2px 4px;border-radius:999px;color:#fff;font:800 11.5px/1.3 system-ui,sans-serif;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.35);border:2px solid #fff;}
+      .flt-camion div span{font-size:15px;} .flt-vieux div{opacity:.55;filter:grayscale(.6);}
       .kpi-trio{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) minmax(0,1fr);gap:10px;align-items:start;}
       .kpi-col{display:flex;flex-direction:column;gap:8px;}
       .kpi-mini{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff;}
@@ -1123,6 +1125,7 @@
       <button type="button" class="kpi-vue v-fin" data-kv="fin"><span class="ic">💶</span><span>Tableau de Bord Financier</span></button>
       <button type="button" class="kpi-vue v-soc" data-kv="soc"><span class="ic">👥</span><span>Tableau de Bord Social</span></button>
       <button type="button" class="kpi-vue v-todo" data-kv="todo"><span class="ic">✅</span><span>To Do - Liste</span></button>
+      <button type="button" class="kpi-vue v-flotte" data-kv="flotte"><span class="ic">🗺️</span><span>Flotte en direct</span></button>
     </div>
     <div class="card" id="kpiEntete">
       <h2>📊 Tableau de bord</h2>
@@ -6748,14 +6751,15 @@ var kpiVueCourante = 'log';
 function kpiVue(v){
   if(v){ try{ localStorage.setItem('stls-kpi-vue', v); }catch(e){} }
   else { try{ v = localStorage.getItem('stls-kpi-vue') || 'log'; }catch(e){ v = 'log'; } }
-  if(['log', 'fin', 'soc', 'todo'].indexOf(v) < 0) v = 'log';
+  if(['log', 'fin', 'soc', 'todo', 'flotte'].indexOf(v) < 0) v = 'log';
+  if(v !== 'flotte') flotteArreter();
   kpiVueCourante = v;
   Array.prototype.forEach.call(document.querySelectorAll('#kpiVues .kpi-vue'), function(b){ b.classList.toggle('on', b.getAttribute('data-kv') === v); });
   var autre = document.getElementById('kpiVueAutre');
-  document.getElementById('kpiEntete').style.display = v === 'todo' ? 'none' : '';   // la période sert aussi au Financier et au Social
+  document.getElementById('kpiEntete').style.display = (v === 'todo' || v === 'flotte') ? 'none' : '';   // la période sert aussi au Financier et au Social
   document.getElementById('kpiBody').style.display = v === 'log' ? '' : 'none';
   autre.style.display = v === 'log' ? 'none' : '';
-  if(v === 'fin') kpiRendreFinancier(); else if(v === 'soc') kpiRendreSocial(); else if(v === 'todo') todoRendre();
+  if(v === 'fin') kpiRendreFinancier(); else if(v === 'soc') kpiRendreSocial(); else if(v === 'todo') todoRendre(); else if(v === 'flotte') flotteRendre();
 }
 document.getElementById('kpiVues').addEventListener('click', function(ev){ var b = ev.target.closest('[data-kv]'); if(b) kpiVue(b.getAttribute('data-kv')); });
 if(window.MutationObserver) new MutationObserver(function(){   // changement de période : le tableau affiché suit
@@ -6828,6 +6832,110 @@ async function kpiRendreFinancier(){
   document.getElementById('kpiVueAutre').innerHTML = h;
 }
 
+// ================= 🗺️ Flotte en direct : camions en tournée aujourd'hui sur une carte =================
+// Positions envoyées par STLS DRIVE toutes les 2 minutes (stls_livreur/<jeton>/position/live, règles v34) ; à défaut, dernière
+// position d'un événement (arrivée, photo…). Clients : points du jour (vert livré, rouge non abouti, blanc à faire).
+var flt = { carte: null, couches: null, ecoutes: [], tournees: [], pos: {}, evs: {}, bls: {}, suivie: null, cadre: false, minuteur: null };
+function flotteArreter(){ flt.ecoutes.forEach(function(u){ try{ u(); }catch(e){} }); flt.ecoutes = []; clearInterval(flt.minuteur); flt.minuteur = null; }
+function fltJour(){ var d = new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function fltAge(iso){ var m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return isNaN(m) ? '' : (m < 1 ? 'à l\'instant' : m < 60 ? 'il y a '+m+' min' : 'il y a '+Math.floor(m/60)+' h '+String(m%60).padStart(2,'0')); }
+function fltPosition(t){
+  var live = flt.pos[t.token], evs = (flt.evs[t.token] || []).filter(function(e){ return typeof e.latitude === 'number'; }), e = evs[evs.length-1];
+  var cands = [];
+  if(live && typeof live.lat === 'number') cands.push({ lat: live.lat, lon: live.lon, le: live.le, source: 'live' });
+  if(e) cands.push({ lat: e.latitude, lon: e.longitude, le: e.dateHeureAppareil, source: 'evenement' });
+  cands.sort(function(a, b){ return String(b.le||'').localeCompare(String(a.le||'')); });
+  return cands[0] || null;
+}
+function fltEtat(t){
+  var evs = flt.evs[t.token] || [], has = function(ty){ return evs.some(function(e){ return e.type === ty; }); };
+  if(t.statut === 'terminee' || has('tournee_terminee_livreur')) return { cle: 'fin', txt: '🏁 Terminée', c: '#6b7280' };
+  if(has('arrivee_agence') || has('retour_agence')) return { cle: 'retour', txt: '↩️ Retour dépôt', c: '#7c3aed' };
+  if(has('tournee_demarree_livreur')) return { cle: 'route', txt: '🚚 En livraison', c: '#0f9d58' };
+  return { cle: 'attente', txt: '⏳ Pas encore partie', c: '#e8792e' };
+}
+function fltBilan(t){
+  var evs = flt.evs[t.token] || [], bls = flt.bls[t.token] || [], liv = 0, ech = 0, prochain = null;
+  bls.forEach(function(b){
+    var ev = evs.filter(function(e){ return e.bl === b.numero && (e.type === 'livraison_validee' || e.type === 'echec_confirme'); }).pop();
+    b._etat = ev ? (ev.type === 'livraison_validee' ? 'livre' : 'echec') : 'afaire';
+    if(b._etat === 'livre') liv++; else if(b._etat === 'echec') ech++; else if(!prochain) prochain = b;
+  });
+  return { liv: liv, ech: ech, total: bls.length, prochain: prochain };
+}
+async function flotteRendre(){
+  var zone = document.getElementById('kpiVueAutre');
+  zone.innerHTML = '<div class="card"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;"><h2 style="margin:0;flex:1;">🗺️ Flotte en direct <span class="hint" style="font-size:13px;font-weight:400;">· '+escapeHtml(new Date().toLocaleDateString('fr-FR', { weekday:'long', day:'numeric', month:'long' }))+'</span></h2>'+
+    '<span id="fltMaj" class="hint" style="font-size:12px;"></span><button type="button" class="btn ghost" id="fltCadrer" style="width:auto;padding:6px 12px;">🎯 Voir toute la flotte</button></div>'+
+    '<div style="display:flex;gap:12px;flex-wrap:wrap;"><div id="fltCarte" style="flex:1 1 520px;min-height:560px;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#eef2f0;"></div>'+
+    '<div id="fltListe" style="flex:0 1 330px;min-width:260px;max-height:560px;overflow:auto;"></div></div>'+
+    '<p class="hint" style="margin:8px 0 0;font-size:12px;">Position envoyée par STLS DRIVE toutes les 2 minutes pendant la tournée (téléphone allumé, appli ouverte ou en arrière-plan récent). Camion grisé : position de plus de 15 minutes.</p></div>';
+  document.getElementById('fltCadrer').addEventListener('click', function(){ flt.suivie = null; flt.cadre = false; fltDessiner(); });
+  if(!fsReady() || !configDocRef){ document.getElementById('fltListe').innerHTML = '<div class="hint">Base indisponible.</div>'; return; }
+  flotteArreter();
+  try{ await carteChargerLeaflet(); }catch(e){ document.getElementById('fltCarte').innerHTML = '<div class="hint" style="padding:20px;">Carte indisponible (connexion).</div>'; }
+  if(window.L && document.getElementById('fltCarte')){
+    if(flt.carte){ try{ flt.carte.remove(); }catch(e){} }
+    flt.carte = L.map('fltCarte', { zoomControl: true }).setView([43.45, 5.86], 9);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(flt.carte);
+    flt.couches = L.layerGroup().addTo(flt.carte); flt.cadre = false;
+  }
+  var sn; try{ sn = await configDocRef.collection('tourneesPlanifiees').where('date', '==', fltJour()).get(); }
+  catch(e){ document.getElementById('fltListe').innerHTML = '<div class="hint" style="color:var(--danger);">Lecture des tournées impossible.</div>'; return; }
+  flt.tournees = []; flt.debut = Date.now(); flt.cadre = false;
+  sn.docs.forEach(function(d, k){ var i = d.data(); if(i.statut === 'annulee' || !i.lienActif) return;
+    flt.tournees.push({ id: d.id, tourneeId: i.tourneeId || d.id, token: i.lienActif, statut: i.statut, chauffeur: (i.livreur||{}).nom || '', tel: (i.livreur||{}).telephone || '', vehicule: i.vehicule || '', couleur: CARTE_COULEURS[k % CARTE_COULEURS.length] }); });
+  flt.tournees.forEach(function(t){
+    var lr = db.collection('stls_livreur').doc(t.token);
+    flt.ecoutes.push(lr.collection('position').doc('live').onSnapshot(function(d){ flt.pos[t.token] = d.exists ? d.data() : null; fltDessiner(); }, function(e){ console.warn('position', t.tourneeId, e && e.code); }));
+    flt.ecoutes.push(lr.collection('evenements').onSnapshot(function(q){ flt.evs[t.token] = q.docs.map(function(x){ return x.data(); }).sort(function(a, b){ return String(a.dateHeureAppareil||'').localeCompare(String(b.dateHeureAppareil||'')); }); fltDessiner(); }, function(e){ console.warn('événements', t.tourneeId, e && e.code); }));
+    lr.collection('bl').get().then(function(q){ flt.bls[t.token] = q.docs.map(function(x){ return x.data(); }).sort(function(a, b){ return (a.ordre||0) - (b.ordre||0); }); fltDessiner(); }).catch(function(){});
+  });
+  flt.minuteur = setInterval(fltDessiner, 60000);   // âges « il y a … » et grisé à jour
+  fltDessiner();
+}
+function fltDessiner(){
+  var liste = document.getElementById('fltListe'); if(!liste) return;
+  var maj = document.getElementById('fltMaj'); if(maj) maj.textContent = 'Mis à jour '+new Date().toTimeString().slice(0,5);
+  if(!flt.tournees.length){ liste.innerHTML = '<div class="empty">Aucune tournée avec lien STLS DRIVE aujourd\'hui.</div>'; if(flt.couches) flt.couches.clearLayers(); return; }
+  var pts = [], h = '';
+  if(flt.couches) flt.couches.clearLayers();
+  flt.tournees.forEach(function(t){
+    var p = fltPosition(t), et = fltEtat(t), bi = fltBilan(t), vieux = p && (Date.now() - new Date(p.le).getTime()) > 15*60000;
+    if(flt.couches && window.L){
+      (flt.bls[t.token] || []).forEach(function(b){
+        if(typeof b.lat !== 'number' || typeof b.lon !== 'number') return;
+        var fill = b._etat === 'livre' ? '#1e8e3e' : b._etat === 'echec' ? '#c0392b' : '#fff';
+        L.circleMarker([b.lat, b.lon], { radius: 7, color: t.couleur, weight: 3, fillColor: fill, fillOpacity: 1 }).addTo(flt.couches)
+          .bindPopup('<b>'+escapeHtml(t.tourneeId)+' · n° '+(b.ordre||'')+'</b><br>BL '+escapeHtml(b.numero)+' — '+escapeHtml(b.destinataire||'')+'<br>'+escapeHtml([b.cp, b.ville].filter(Boolean).join(' '))+(b.creneau ? '<br>🕒 '+escapeHtml(b.creneau) : '')+'<br>'+({ livre:'✅ Livrée', echec:'❌ Non aboutie', afaire:'⏳ À faire' }[b._etat]));
+        if(!flt.suivie) pts.push([b.lat, b.lon]);
+      });
+      if(p){
+        var ic = L.divIcon({ className: 'flt-camion'+(vieux ? ' flt-vieux' : ''), html: '<div style="background:'+t.couleur+';"><span>🚚</span>'+escapeHtml(t.tourneeId)+'</div>', iconSize: null, iconAnchor: [14, 14] });
+        L.marker([p.lat, p.lon], { icon: ic, zIndexOffset: 1000 }).addTo(flt.couches)
+          .bindPopup('<b>'+escapeHtml(t.tourneeId)+'</b><br>🧑‍✈️ '+escapeHtml(t.chauffeur||'—')+(t.vehicule ? '<br>🚚 '+escapeHtml(t.vehicule) : '')+'<br>'+et.txt+' · '+bi.liv+'/'+bi.total+' livrée(s)'+(bi.ech ? ', '+bi.ech+' non aboutie(s)' : '')+'<br>📍 '+escapeHtml(fltAge(p.le))+(bi.prochain ? '<br>➡️ Prochain : '+escapeHtml(bi.prochain.destinataire||'')+' ('+escapeHtml(bi.prochain.ville||'')+')' : ''));
+        if(!flt.suivie || flt.suivie === t.token) pts.push([p.lat, p.lon]);
+      }
+    }
+    var pc = bi.total ? Math.round(100 * (bi.liv + bi.ech) / bi.total) : 0;
+    h += '<div class="flt-ligne" data-tok="'+escapeHtml(t.token)+'" style="cursor:pointer;border:1px solid var(--line);border-left:6px solid '+t.couleur+';border-radius:10px;padding:9px 11px;margin-bottom:8px;background:'+(flt.suivie === t.token ? '#f4faf7' : '#fff')+';">'+
+      '<div style="display:flex;align-items:center;gap:6px;"><strong style="flex:1;">'+escapeHtml(t.tourneeId)+'</strong><span style="font-size:11.5px;font-weight:700;color:'+et.c+';">'+et.txt+'</span></div>'+
+      '<div class="sub" style="font-size:12.5px;">🧑‍✈️ '+escapeHtml(t.chauffeur||'—')+(t.vehicule ? ' · '+escapeHtml(t.vehicule) : '')+'</div>'+
+      '<div style="height:6px;border-radius:3px;background:#eee;margin:6px 0 4px;overflow:hidden;"><div style="height:100%;width:'+pc+'%;background:'+t.couleur+';"></div></div>'+
+      '<div class="sub" style="font-size:12px;">'+bi.liv+'/'+bi.total+' livrée(s)'+(bi.ech ? ' · <span style="color:#c0392b;">'+bi.ech+' non aboutie(s)</span>' : '')+(bi.prochain && et.cle === 'route' ? ' · ➡️ '+escapeHtml(bi.prochain.ville || bi.prochain.destinataire || '') : '')+'</div>'+
+      '<div class="sub" style="font-size:12px;color:'+(!p ? '#c0392b' : vieux ? '#b45309' : 'var(--ink-soft)')+';">📍 '+(p ? escapeHtml(fltAge(p.le))+(p.source === 'evenement' ? ' (dernière action)' : '') : 'position inconnue')+'</div>'+
+      (t.tel ? '<a href="tel:'+escapeHtml(String(t.tel).replace(/\s/g,''))+'" onclick="event.stopPropagation();" style="font-size:12.5px;color:var(--accent);font-weight:700;text-decoration:none;">📞 '+escapeHtml(t.tel)+'</a>' : '')+
+    '</div>';
+  });
+  liste.innerHTML = h;
+  Array.prototype.forEach.call(liste.querySelectorAll('.flt-ligne'), function(x){ x.addEventListener('click', function(){ var tk = x.getAttribute('data-tok'); flt.suivie = flt.suivie === tk ? null : tk; flt.cadre = false; fltDessiner(); }); });
+  if(flt.carte && pts.length && !flt.cadre){
+    if(flt.suivie){ var tS = flt.tournees.find(function(t){ return t.token === flt.suivie; }), pS = tS && fltPosition(tS); if(pS) flt.carte.setView([pS.lat, pS.lon], 13); else flt.carte.fitBounds(pts, { padding: [30, 30], maxZoom: 13 }); }
+    else flt.carte.fitBounds(pts, { padding: [30, 30], maxZoom: 12 });
+    // cadrage définitif quand toutes les tournées ont leurs clients (ou après 6 s) ; ensuite la carte ne bouge plus toute seule
+    if(flt.tournees.every(function(t){ return flt.bls[t.token]; }) || Date.now() - (flt.debut||0) > 6000) flt.cadre = true;
+  }
+}
 // ================= 👥 Tableau de Bord Social : équipes affectées aux tournées et heures départ / retour =================
 var socEv = {};   // token -> événements de début / fin de tournée (gardés le temps de la page)
 async function socEvenements(token){
@@ -17190,7 +17298,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0211';
+var APP_VERSION = '2026.0212';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){
