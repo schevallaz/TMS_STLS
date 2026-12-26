@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#1b2a4a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="STLS LOG">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>STLS LOG</title>
+<style>
+  :root{ --bleu:#1b2a4a; --or:#f2b632; --vert:#0f6b57; --rouge:#c0392b; --ink:#1d2433; --soft:#667085; --line:#e3e6ee; --fond:#f4f5f8; }
+  *{ box-sizing:border-box; }
+  body{ margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--fond); color:var(--ink); -webkit-tap-highlight-color:transparent; }
+  #app{ max-width:560px; margin:0 auto; padding:14px 14px calc(30px + env(safe-area-inset-bottom)); }
+  .entete{ display:flex; align-items:center; gap:10px; margin:2px 0 14px; }
+  .logo{ font-weight:900; font-size:24px; letter-spacing:.04em; color:var(--bleu); }
+  .logo b{ color:var(--or); }
+  .qui{ margin-left:auto; text-align:right; font-size:12px; color:var(--soft); }
+  .card{ background:#fff; border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:12px; }
+  .lbl{ font-size:11.5px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--soft); margin-bottom:6px; }
+  .btn{ display:block; width:100%; border:0; border-radius:12px; padding:14px; font-size:16px; font-weight:800; cursor:pointer; background:var(--bleu); color:#fff; text-align:center; text-decoration:none; }
+  .btn.or{ background:var(--or); color:var(--bleu); }
+  .btn.rouge{ background:var(--rouge); }
+  .btn.ghost{ background:#fff; color:var(--bleu); border:2px solid var(--bleu); }
+  .btn.petit{ display:inline-block; width:auto; padding:8px 12px; font-size:14px; }
+  .btn:disabled{ opacity:.45; }
+  .tuiles{ display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px; }
+  .tuile{ background:#fff; border:1px solid var(--line); border-radius:14px; padding:14px 12px; text-align:left; cursor:pointer; font:inherit; color:inherit; }
+  .tuile .ic{ font-size:28px; }
+  .tuile .t{ font-weight:800; margin-top:6px; }
+  .tuile .s{ font-size:12px; color:var(--soft); margin-top:2px; }
+  .tuile.bientot{ opacity:.5; cursor:default; }
+  .tuile.grande{ grid-column:1 / -1; background:var(--bleu); color:#fff; border:0; }
+  .tuile.grande .s{ color:#cfd6e6; }
+  input, select, textarea{ width:100%; padding:12px; border:1px solid #cdd3df; border-radius:10px; font-size:16px; font-family:inherit; background:#fff; }
+  label.champ{ display:block; font-weight:700; font-size:13px; margin:10px 0 4px; }
+  .ligne{ font-size:14px; color:var(--soft); margin:2px 0; }
+  .grand{ font-size:22px; font-weight:900; }
+  .pill{ display:inline-block; padding:2px 10px; border-radius:999px; font-size:12px; font-weight:800; color:#fff; background:var(--soft); }
+  .flux{ border-left:3px solid var(--line); margin-left:8px; padding-left:12px; }
+  .flux div{ position:relative; padding:5px 0; font-size:14px; }
+  .flux div::before{ content:''; position:absolute; left:-18px; top:11px; width:9px; height:9px; border-radius:50%; background:var(--bleu); }
+  .flux small{ color:var(--soft); display:block; }
+  .msg{ text-align:center; padding:40px 10px; }
+  .bandeau{ padding:10px 12px; border-radius:10px; margin-bottom:12px; font-size:14px; font-weight:600; }
+  .bandeau.ok{ background:#e6f4ee; color:var(--vert); } .bandeau.err{ background:#fdecea; color:var(--rouge); } .bandeau.info{ background:#eef2fb; color:var(--bleu); }
+  .choix{ display:flex; gap:8px; }
+  .choix label{ flex:1; border:2px solid var(--line); border-radius:12px; padding:12px 8px; text-align:center; font-weight:700; cursor:pointer; }
+  .choix input{ display:none; }
+  .choix input:checked + span{ color:var(--bleu); }
+  .choix label:has(input:checked){ border-color:var(--bleu); background:#eef2fb; }
+  .scan-ov{ position:fixed; inset:0; background:#000; z-index:100; }
+  .scan-ov video{ width:100%; height:100%; object-fit:cover; }
+  .scan-cadre{ position:absolute; left:50%; top:42%; width:68vw; max-width:300px; aspect-ratio:1; transform:translate(-50%,-50%); border:4px solid #fff; border-radius:20px; box-shadow:0 0 0 2000px rgba(0,0,0,.45); }
+  .scan-bas{ position:absolute; left:0; right:0; bottom:0; padding:18px 18px calc(18px + env(safe-area-inset-bottom)); text-align:center; color:#fff; background:linear-gradient(transparent, rgba(0,0,0,.85)); }
+  .photo-apercu{ width:100%; max-height:220px; object-fit:cover; border-radius:10px; margin-top:8px; }
+  .dev{ border-left:5px solid var(--or); }
+  .dev.traite{ border-left-color:var(--vert); opacity:.75; }
+</style>
+</head>
+<body>
+<div id="app"><div class="msg"><div class="logo">STLS <b>LOG</b></div><p class="ligne">Chargement…</p></div></div>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
+<script>
+// ================= STLS LOG : lecture sécurisée des étiquettes du réseau STLS =================
+// Les étiquettes portent un QR « STLS1.… » qui n'est pas un lien : scanné avec l'appareil photo d'un téléphone, il ne mène nulle part.
+// STLS LOG (compte du réseau obligatoire) le lit : flux de l'étiquette pour son agence, déclaration d'un colis dévoyé pour tout le réseau.
+// Les anciennes étiquettes (QR = lien « ?r=… ») sont renvoyées ici par le TMS et ne s'ouvrent qu'après connexion.
+var VERSION = '1.0';
+var firebaseConfig = {
+  apiKey: "AIzaSyDEOdOoZyWmKZyDDe6c83TBBiMQUF5z1Qk",
+  authDomain: "gestion-depot-de9a4.firebaseapp.com",
+  projectId: "gestion-depot-de9a4",
+  storageBucket: "gestion-depot-de9a4.firebasestorage.app",
+  messagingSenderId: "521206560933",
+  appId: "1:521206560933:web:22bead871abbd50d19354c"
+};
+var db = null, auth = null;
+var U = { user: null, compte: null, agences: [], etiquette: null, fiche: null, ficheErreur: '', devoyes: null, photo: '', vue: 'accueil', msg: null };
+var STATUTS = { 5:['En attente de réception','#6b7280'], 8:['À ramasser','#6b7280'], 10:['À quai','#2563eb'], 15:['En stock','#0f9d58'], 20:['En préparation','#e8792e'], 25:['Prête à sortir','#b45309'],
+  30:['En livraison','#7c3aed'], 35:['Retour','#c0392b'], 40:['Livrée','#0f6b57'], 50:['Livrée','#0f6b57'], 60:['Facturée','#1b2a4a'], 99:['Annulée','#6b7280'] };
+
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); }
+function $(id){ return document.getElementById(id); }
+function dateFr(iso){ var d = new Date(iso||''); return isNaN(d.getTime()) ? '' : d.toLocaleDateString('fr-FR')+' '+d.toTimeString().slice(0,5); }
+function jourFr(iso){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso||'')); return m ? m[3]+'/'+m[2]+'/'+m[1] : ''; }
+function agence(code){ return U.agences.find(function(a){ return a.code === code; }) || { code: code, name: 'Agence '+code }; }
+function monAgence(){ return (U.compte && U.compte.agencyCode) || ''; }
+function estAdmin(){ return !!(U.compte && U.compte.isAdmin); }
+
+// ---------- lecture d'un QR d'étiquette : STLS1, ancien lien ?r=, ou n° seul ----------
+function stls1Decoder(text){
+  var m = /^STLS1\.([A-Za-z0-9_-]+)$/.exec(String(text||'').trim()); if(!m) return null;
+  try{ var b = m[1].replace(/-/g,'+').replace(/_/g,'/'); while(b.length % 4) b += '=';
+    var p = decodeURIComponent(escape(atob(b))).split('|'); return p[1] ? { ag: p[0], ln: p[1], item: p[2] || '', total: p[3] || '' } : null; }catch(e){ return null; }
+}
+function lireEtiquette(text){
+  var t = String(text||'').trim(); if(!t) return null;
+  var s1 = stls1Decoder(t); if(s1) return s1;
+  try{ var u = new URL(t), ln = u.searchParams.get('r'); if(ln) return { ag: u.searchParams.get('ag') || '', ln: ln, item: u.searchParams.get('item') || '', total: u.searchParams.get('total') || '', ancien: true }; }catch(e){}
+  var m = t.toUpperCase().match(/^(R\d{3,})(?:[\s\/:_-]+([PVU]\d+))?$/); if(m) return { ag: monAgence(), ln: m[1], item: m[2] || '', total: '' };
+  return null;
+}
+
+// ---------- rendu ----------
+function entete(){
+  return '<div class="entete"><div class="logo">STLS <b>LOG</b></div>'+(U.compte ? '<div class="qui">'+esc(U.compte.name || U.user.email)+'<br>'+esc(agence(monAgence()).name)+(estAdmin() ? ' · admin' : '')+'</div>' : '')+'</div>';
+}
+function bandeau(){ if(!U.msg) return ''; var m = U.msg; U.msg = null; return '<div class="bandeau '+m.t+'">'+esc(m.x)+'</div>'; }
+function render(){
+  var a = $('app');
+  if(!U.user){ a.innerHTML = ecranConnexion(); brancherConnexion(); return; }
+  if(!U.compte){ a.innerHTML = entete()+'<div class="card"><div class="grand">🔒 Compte non autorisé</div><p class="ligne">Ce compte n\'est pas dans la liste des comptes du réseau STLS. Demande à ton administrateur.</p><button class="btn ghost" id="btnSortir">Se déconnecter</button></div>'; $('btnSortir').onclick = sortir; return; }
+  var h = entete()+bandeau();
+  if(U.vue === 'etiquette') h += ecranEtiquette();
+  else if(U.vue === 'devoye') h += ecranDevoye();
+  else if(U.vue === 'liste') h += ecranListe();
+  else h += ecranAccueil();
+  a.innerHTML = h;
+  brancher();
+}
+function ecranConnexion(){
+  var et = U.etiquette;
+  return '<div style="padding-top:30px;text-align:center;"><div style="font-size:54px;">🔐</div><div class="logo" style="font-size:30px;">STLS <b>LOG</b></div>'+
+    '<p class="ligne" style="margin:6px 0 18px;">Lecture sécurisée des étiquettes du réseau STLS</p></div>'+
+    (et ? '<div class="bandeau info">🏷️ Étiquette du réseau STLS détectée : connecte-toi pour la lire.</div>' : '')+
+    '<div class="card"><label class="champ">E-mail</label><input type="email" id="lgEmail" autocomplete="username">'+
+    '<label class="champ">Mot de passe</label><input type="password" id="lgPass" autocomplete="current-password">'+
+    '<div id="lgMsg" class="ligne" style="color:var(--rouge);min-height:20px;margin-top:6px;"></div>'+
+    '<button class="btn" id="lgOk">Se connecter</button></div>'+
+    '<p class="ligne" style="text-align:center;font-size:12px;">Même compte que le TMS STLS. Sans compte du réseau, les étiquettes restent illisibles.</p>';
+}
+function brancherConnexion(){
+  var go = async function(){
+    var b = $('lgOk'); b.disabled = true; $('lgMsg').textContent = '';
+    try{ await auth.signInWithEmailAndPassword($('lgEmail').value.trim(), $('lgPass').value); }
+    catch(e){ $('lgMsg').textContent = 'Connexion refusée : vérifie l\'e-mail et le mot de passe.'; b.disabled = false; }
+  };
+  $('lgOk').onclick = go; $('lgPass').onkeydown = function(e){ if(e.key === 'Enter') go(); };
+}
+function ecranAccueil(){
+  return '<div class="tuiles">'+
+    '<button class="tuile grande" id="tScan"><div class="ic">📷</div><div class="t" style="font-size:18px;">Scanner une étiquette</div><div class="s">Identifier le flux d\'un colis du réseau</div></button>'+
+    '<button class="tuile" id="tSaisie"><div class="ic">🔢</div><div class="t">Saisir un n°</div><div class="s">Étiquette abîmée</div></button>'+
+    '<button class="tuile" id="tDevoye"><div class="ic">📦</div><div class="t">Colis dévoyé</div><div class="s">Déclarer un colis trouvé</div></button>'+
+    '<button class="tuile" id="tListe" style="grid-column:1 / -1;"><div class="ic">⚠️</div><div class="t">Colis dévoyés de mon agence</div><div class="s">Zone souffrance et nos étiquettes trouvées ailleurs</div></button>'+
+    '<div class="tuile bientot"><div class="ic">📇</div><div class="t">Annuaire</div><div class="s">Bientôt</div></div>'+
+    '<div class="tuile bientot"><div class="ic">🛡️</div><div class="t">Assurance</div><div class="s">Bientôt</div></div>'+
+    '<div class="tuile bientot" style="grid-column:1 / -1;"><div class="ic">📁</div><div class="t">Documents administratifs</div><div class="s">Bientôt</div></div>'+
+  '</div>'+
+  '<div id="zoneSaisie" class="card" style="display:none;"><label class="champ" style="margin-top:0;">N° d\'étiquette</label><input type="text" id="saisieNum" placeholder="R000227" autocapitalize="characters">'+
+    (U.agences.length > 1 ? '<label class="champ">Agence de l\'étiquette</label><select id="saisieAg">'+U.agences.map(function(a){ return '<option value="'+esc(a.code)+'"'+(a.code === monAgence() ? ' selected' : '')+'>'+esc(a.code+' · '+a.name)+'</option>'; }).join('')+'</select>' : '')+
+    '<button class="btn" id="saisieOk" style="margin-top:10px;">Rechercher</button></div>'+
+  '<button class="btn ghost petit" id="btnSortir" style="margin-top:6px;">Se déconnecter</button>'+
+  '<p class="ligne" style="font-size:11.5px;margin-top:14px;">STLS LOG '+VERSION+' · Ajoute l\'appli à l\'écran d\'accueil pour l\'ouvrir comme une application.</p>';
+}
+function statutSimple(d){
+  if(!d) return null;
+  if(d.deletedAt) return 99;
+  if(d.statutFacturation === 'facture') return 60;
+  if(d.livreLe || d.statutLivraison === 'livre') return 40;
+  if(d.exitedAt) return 30;
+  var aff = d.itemAffectation || {}, types = Object.keys(aff).map(function(k){ return (aff[k]||{}).type; });
+  if(types.indexOf('retour') >= 0) return 35;
+  if(types.indexOf('bl') >= 0) return 25;
+  if(types.indexOf('bp') >= 0) return 20;
+  if(d.receivedAt){ var emp = d.emplacements || {}; return (Object.keys(emp).length || d.emplacement) ? 15 : 10; }
+  return 5;
+}
+var LIB = {
+  creation: ['🆕', function(d){ return 'Commande créée'+(d.origine ? ' ('+d.origine+')' : ''); }],
+  reception: ['📥', function(d){ return 'Marchandise réceptionnée'+(d.date ? ' le '+jourFr(d.date) : ''); }],
+  retour_quai: ['📥', function(){ return 'Retour de tournée validé à quai'; }],
+  rangement: ['📍', function(d){ return 'Rangée : '+Object.keys(d.items||{}).map(function(k){ return k+' → '+d.items[k]; }).join(', '); }],
+  deplacement: ['🔀', function(d){ return 'Déplacée : '+(d.mouvements||[]).map(function(m){ return m.item+' '+m.de+' → '+m.vers; }).join(', '); }],
+  inventaire: ['📋', function(d){ return 'Inventaire : '+(d.constat||''); }],
+  affectation: ['🔒', function(d){ return d.type === 'bp' ? 'Mise en préparation (BP '+d.id+')' : d.type === 'bl' ? 'Affectée au BL '+d.id : 'Affectée : '+d.type+' '+d.id; }],
+  transfert: ['🔁', function(d){ return 'Affectation transférée'+(d.vers ? ' vers '+d.vers.type.toUpperCase()+' '+d.vers.id : ''); }],
+  planif: ['📅', function(d){ return 'Planifiée sur la tournée '+(d.tournee||'?')+(d.date ? ' du '+jourFr(d.date) : ''); }],
+  sortie: ['🚚', function(d){ return 'Sortie du dépôt'+(d.destination ? ' — '+d.destination : '')+(d.bp ? ' (BP '+d.bp+')' : ''); }],
+  retour: ['↩️', function(d){ return 'Retour au dépôt'+(d.motif ? ' — '+d.motif : ''); }],
+  corbeille: ['🗑️', function(){ return 'Annulée (corbeille)'; }],
+  restauration: ['♻️', function(){ return 'Restaurée'; }],
+  devoye: ['📦', function(d){ return 'Déclarée colis dévoyé'+(d.agence ? ' (agence '+d.agence+')' : ''); }]
+};
+function ecranEtiquette(){
+  var e = U.etiquette, f = U.fiche, ag = agence(e.ag), maison = estAdmin() || e.ag === monAgence();
+  var h = '<div class="card"><div class="lbl">🏷️ Étiquette du réseau STLS'+(e.ancien ? ' · ancien format' : '')+'</div>'+
+    '<div class="grand">'+esc(e.ln)+(e.item ? ' <span style="font-size:15px;color:var(--soft);">· colis '+esc(e.item)+(e.total ? ' / '+esc(e.total) : '')+'</span>' : '')+'</div>'+
+    '<div class="ligne">Agence d\'origine : <strong>'+esc(ag.code+' · '+ag.name)+'</strong>'+(ag.ville ? ' ('+esc(ag.ville)+')' : '')+'</div>'+
+    (ag.telephone ? '<a class="btn ghost petit" href="tel:'+esc(String(ag.telephone).replace(/\s/g,''))+'" style="margin-top:8px;">📞 '+esc(ag.telephone)+'</a>' : '')+'</div>';
+  if(!maison){
+    h += '<div class="bandeau info">Étiquette d\'une autre agence du réseau : son détail n\'est visible que par cette agence. Si ce colis n\'a rien à faire ici, déclare-le comme colis dévoyé.</div>';
+  } else if(U.ficheErreur){
+    h += '<div class="bandeau err">'+esc(U.ficheErreur)+'</div>';
+  } else if(!f){
+    h += '<div class="card"><p class="ligne">Recherche du flux…</p></div>';
+  } else {
+    var d = f.data || {}, st = statutSimple(d), def = STATUTS[st] || ['', '#667085'], emp = (d.emplacements || {})[e.item] || d.emplacement || '';
+    h += '<div class="card"><div class="lbl">Commande</div>'+
+      '<div style="font-weight:800;font-size:17px;">'+esc(d.client || '—')+(d.contremarque ? ' · '+esc(d.contremarque) : '')+'</div>'+
+      '<div style="margin:6px 0;"><span class="pill" style="background:'+def[1]+';">ST '+('0'+st).slice(-2)+' · '+esc(def[0])+'</span></div>'+
+      (d.fournisseur ? '<div class="ligne">Fournisseur : '+esc(d.fournisseur)+'</div>' : '')+
+      '<div class="ligne">'+esc((d.colis || 0)+' colis'+(d.palettes ? ' · '+d.palettes+' palette(s)' : '')+(d.poids ? ' · '+d.poids+' kg' : ''))+'</div>'+
+      (emp ? '<div class="ligne">📍 Emplacement'+(e.item ? ' du colis '+esc(e.item) : '')+' : <strong>'+esc(emp)+'</strong></div>' : '')+
+      (d.receivedAt ? '<div class="ligne">📥 Reçue le '+esc(jourFr(d.receivedAt))+'</div>' : '')+
+      (d.exitedAt ? '<div class="ligne">🚚 Sortie le '+esc(jourFr(d.exitedAt))+(d.sortieDestination ? ' — '+esc(d.sortieDestination) : '')+'</div>' : '')+'</div>';
+    var j = (d.journal || []).slice().reverse().filter(function(x){ return LIB[x.k]; }).slice(0, 30);
+    h += '<div class="card"><div class="lbl">Flux de l\'étiquette</div>'+(j.length ? '<div class="flux">'+j.map(function(x){ var l = LIB[x.k]; return '<div>'+l[0]+' '+esc(l[1](x.d || {}))+'<small>'+esc(dateFr(x.t))+(x.par ? ' · '+esc(x.par) : '')+'</small></div>'; }).join('')+'</div>' : '<p class="ligne">Aucun événement enregistré.</p>')+'</div>';
+  }
+  h += '<button class="btn or" id="btnVersDevoye">📦 Déclarer ce colis comme dévoyé</button>'+
+    '<div style="display:flex;gap:8px;margin-top:10px;"><button class="btn" id="tScan" style="flex:1;">📷 Scanner une autre</button><button class="btn ghost" id="btnAccueil" style="flex:1;">Accueil</button></div>';
+  return h;
+}
+function ecranDevoye(){
+  var e = U.etiquette;
+  var opts = U.agences.map(function(a){ return '<option value="'+esc(a.code)+'"'+(a.code === monAgence() ? ' selected' : '')+'>'+esc(a.code+' · '+a.name)+'</option>'; }).join('');
+  return '<div class="card"><div class="lbl">📦 Déclarer un colis dévoyé</div>'+
+    (e ? '<div style="font-weight:800;">'+esc(e.ln)+(e.item ? ' · colis '+esc(e.item) : '')+' <span style="color:var(--soft);font-weight:400;">· agence d\'origine '+esc(agence(e.ag).code)+'</span></div>'
+       : '<p class="ligne">Scanne d\'abord l\'étiquette du colis.</p><button class="btn" id="tScan">📷 Scanner l\'étiquette</button>')+'</div>'+
+    (e ? '<div class="card"><label class="champ" style="margin-top:0;">Où as-tu trouvé ce colis ?</label>'+
+      '<div class="choix"><label><input type="radio" name="dvLieu" value="vehicule" checked><span>🚚 Dans un véhicule<br><small style="font-weight:400;">au retour de tournée</small></span></label>'+
+      '<label><input type="radio" name="dvLieu" value="quai"><span>🏭 Sur un quai<br><small style="font-weight:400;">dans une agence</small></span></label></div>'+
+      '<label class="champ" id="dvAgLbl">Agence de retour du véhicule</label><select id="dvAg">'+opts+'</select>'+
+      '<div id="dvVehZone"><label class="champ">Véhicule / tournée</label><input type="text" id="dvVeh" placeholder="ex. AB-123-CD · 83NORD"></div>'+
+      '<label class="champ">Photo du colis</label><input type="file" id="dvPhoto" accept="image/*" capture="environment">'+
+      (U.photo ? '<img class="photo-apercu" src="'+U.photo+'">' : '')+
+      '<label class="champ">Commentaire</label><textarea id="dvCom" rows="3" placeholder="État du colis, circonstances…"></textarea>'+
+      '<p class="ligne" style="font-size:12.5px;">Un retour est créé automatiquement dans la <strong>zone souffrance</strong> de l\'agence choisie, et l\'agence d\'origine est prévenue.</p>'+
+      '<button class="btn or" id="dvOk">📦 Déclarer le colis dévoyé</button></div>' : '')+
+    '<button class="btn ghost" id="btnAccueil">Annuler</button>';
+}
+function ecranListe(){
+  var L = U.devoyes;
+  if(!L) return '<div class="card"><p class="ligne">Chargement…</p></div><button class="btn ghost" id="btnAccueil">Accueil</button>';
+  var ligne = function(x){
+    var ag = agence(x.agenceTrouve), og = agence(x.agenceOrigine), traite = x.statut === 'traite';
+    return '<div class="card dev'+(traite ? ' traite' : '')+'"><div style="display:flex;gap:8px;align-items:center;"><strong style="flex:1;">'+esc(x.labelNumber)+(x.item ? ' · '+esc(x.item) : '')+'</strong><span class="pill" style="background:'+(traite ? 'var(--vert)' : 'var(--or)')+';color:'+(traite ? '#fff' : 'var(--bleu)')+';">'+(traite ? '✅ Traité' : '⚠️ En souffrance')+'</span></div>'+
+      '<div class="ligne">Trouvé '+(x.lieu === 'quai' ? 'sur le quai' : 'dans un véhicule')+' · agence '+esc(ag.code+' '+ag.name)+(x.vehicule ? ' · '+esc(x.vehicule) : '')+'</div>'+
+      '<div class="ligne">Étiquette de l\'agence '+esc(og.code+' '+og.name)+'</div>'+
+      '<div class="ligne">Déclaré le '+esc(dateFr(x.le))+' par '+esc((x.declarePar||{}).nom||'')+'</div>'+
+      (x.commentaire ? '<div class="ligne">« '+esc(x.commentaire)+' »</div>' : '')+
+      (traite && x.traitement ? '<div class="ligne" style="color:var(--vert);">'+esc(x.traitement.decision||'')+(x.traitement.commentaire ? ' — '+esc(x.traitement.commentaire) : '')+'</div>' : '')+
+      (x.photo ? '<img class="photo-apercu" src="'+x.photo+'">' : '')+'</div>';
+  };
+  var ici = L.filter(function(x){ return x.agenceTrouve === monAgence(); }), ailleurs = L.filter(function(x){ return x.agenceOrigine === monAgence() && x.agenceTrouve !== monAgence(); });
+  var tri = function(a, b){ return (a.statut === 'traite') - (b.statut === 'traite') || String(b.le).localeCompare(String(a.le)); };
+  return '<div class="lbl">⚠️ Zone souffrance de mon agence ('+ici.filter(function(x){ return x.statut !== 'traite'; }).length+')</div>'+(ici.length ? ici.sort(tri).map(ligne).join('') : '<div class="card"><p class="ligne">Aucun colis dévoyé.</p></div>')+
+    '<div class="lbl" style="margin-top:16px;">🔎 Nos étiquettes trouvées ailleurs ('+ailleurs.filter(function(x){ return x.statut !== 'traite'; }).length+')</div>'+(ailleurs.length ? ailleurs.sort(tri).map(ligne).join('') : '<div class="card"><p class="ligne">Aucune.</p></div>')+
+    '<p class="ligne" style="font-size:12.5px;">Le traitement (renvoi, intégration en stock) se fait dans le TMS : Planning › Commande en souffrance.</p>'+
+    '<button class="btn ghost" id="btnAccueil">Accueil</button>';
+}
+function on(id, f){ var el = $(id); if(el) el.onclick = f; }
+function brancher(){
+  on('tScan', scanner);
+  on('btnAccueil', function(){ U.vue = 'accueil'; U.photo = ''; render(); });
+  on('btnSortir', sortir);
+  on('tSaisie', function(){ $('zoneSaisie').style.display = 'block'; $('saisieNum').focus(); });
+  on('saisieOk', function(){ var e = lireEtiquette($('saisieNum').value); if(!e){ U.msg = { t:'err', x:'N° d\'étiquette non reconnu (ex. R000227).' }; render(); return; } if($('saisieAg')) e.ag = $('saisieAg').value; ouvrirEtiquette(e); });
+  on('tDevoye', function(){ U.vue = 'devoye'; U.photo = ''; render(); });
+  on('btnVersDevoye', function(){ U.vue = 'devoye'; U.photo = ''; render(); });
+  on('tListe', chargerListe);
+  on('dvOk', declarerDevoye);
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="dvLieu"]'), function(r){ r.onchange = function(){ var v = r.value === 'vehicule'; $('dvAgLbl').textContent = v ? 'Agence de retour du véhicule' : 'Agence du quai'; $('dvVehZone').style.display = v ? '' : 'none'; }; });
+  var ph = $('dvPhoto'); if(ph) ph.onchange = async function(){ var f = ph.files && ph.files[0]; if(!f) return; U.photo = await compresser(f); var lieu = document.querySelector('input[name="dvLieu"]:checked').value, ag = $('dvAg').value, veh = $('dvVeh').value, com = $('dvCom').value; render(); document.querySelector('input[name="dvLieu"][value="'+lieu+'"]').checked = true; document.querySelector('input[name="dvLieu"][value="'+lieu+'"]').onchange(); $('dvAg').value = ag; $('dvVeh').value = veh; $('dvCom').value = com; };
+}
+function compresser(file){
+  return new Promise(function(ok){
+    var img = new Image(), url = URL.createObjectURL(file);
+    img.onload = function(){ var k = Math.min(1, 1000 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width*k); c.height = Math.round(img.height*k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.7)); };
+    img.onerror = function(){ ok(''); }; img.src = url;
+  });
+}
+async function ouvrirEtiquette(e){
+  U.etiquette = e; U.fiche = null; U.ficheErreur = ''; U.vue = 'etiquette'; render();
+  if(!(estAdmin() || e.ag === monAgence())) return;
+  try{
+    var q = await db.collection('stls_depot').doc('agency_'+(e.ag || monAgence())).collection('receptions').where('data.labelNumber', '==', e.ln).limit(1).get();
+    if(q.empty) U.ficheErreur = 'Étiquette introuvable dans l\'agence '+(e.ag || monAgence())+' (supprimée ou mauvaise agence).';
+    else U.fiche = q.docs[0].data();
+  }catch(err){ U.ficheErreur = 'Lecture impossible ('+(err && err.code || 'erreur')+').'; }
+  if(U.vue === 'etiquette') render();
+}
+async function declarerDevoye(){
+  var e = U.etiquette; if(!e) return;
+  var lieu = document.querySelector('input[name="dvLieu"]:checked').value, b = $('dvOk');
+  var doc = { labelNumber: e.ln, item: e.item || '', total: e.total || '', agenceOrigine: e.ag || '', agenceTrouve: $('dvAg').value, lieu: lieu,
+    vehicule: lieu === 'vehicule' ? $('dvVeh').value.trim() : '', commentaire: $('dvCom').value.trim(), photo: U.photo || '',
+    statut: 'en_souffrance', declarePar: { uid: U.user.uid, nom: U.compte.name || U.user.email || '', agence: monAgence() }, le: new Date().toISOString(), source: 'STLS LOG' };
+  b.disabled = true; b.textContent = 'Envoi…';
+  try{
+    await db.collection('stls_devoyes').add(doc);
+    U.msg = { t:'ok', x:'✅ Colis '+e.ln+' déclaré : retour créé en zone souffrance de l\'agence '+agence(doc.agenceTrouve).name+'.' };
+    U.vue = 'accueil'; U.photo = ''; U.etiquette = null; render();
+  }catch(err){ b.disabled = false; b.textContent = '📦 Déclarer le colis dévoyé'; U.msg = { t:'err', x:'Envoi impossible ('+(err && err.code || 'erreur')+'). Les règles Firebase v34 sont-elles publiées ?' }; render(); }
+}
+async function chargerListe(){
+  U.vue = 'liste'; U.devoyes = null; render();
+  var col = db.collection('stls_devoyes'), L = {}, ag = monAgence();
+  try{
+    var reqs = estAdmin() ? [col.get()] : [col.where('agenceTrouve', '==', ag).get(), col.where('agenceOrigine', '==', ag).get()];
+    (await Promise.all(reqs)).forEach(function(q){ q.forEach(function(d){ L[d.id] = Object.assign({ _id: d.id }, d.data()); }); });
+    U.devoyes = Object.keys(L).map(function(k){ return L[k]; });
+  }catch(err){ U.devoyes = []; U.msg = { t:'err', x:'Lecture impossible ('+(err && err.code || 'erreur')+').' }; }
+  if(U.vue === 'liste') render();
+}
+async function sortir(){ try{ await auth.signOut(); }catch(e){} }
+
+// ---------- scanner (caméra arrière : lecteur intégré du téléphone, sinon jsQR) ----------
+var scanFlux = null;
+function chargerJsQR(){
+  return new Promise(function(ok, ko){
+    if(window.jsQR) return ok(window.jsQR);
+    var sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
+    sc.onload = function(){ window.jsQR ? ok(window.jsQR) : ko(new Error('jsQR')); }; sc.onerror = ko; document.head.appendChild(sc);
+  });
+}
+async function scanner(){
+  var ov = document.createElement('div'); ov.className = 'scan-ov';
+  ov.innerHTML = '<video playsinline muted></video><div class="scan-cadre"></div><div class="scan-bas"><div style="font-weight:800;font-size:16px;">Vise le QR code de l\'étiquette</div><div id="scanMsg" style="font-size:13px;opacity:.85;margin-top:4px;">Recherche…</div><button class="btn ghost" id="scanFermer" style="margin-top:10px;">Annuler</button></div>';
+  document.body.appendChild(ov);
+  var video = ov.querySelector('video'), fini = false;
+  function fermer(){ fini = true; if(scanFlux){ scanFlux.getTracks().forEach(function(t){ t.stop(); }); scanFlux = null; } ov.remove(); }
+  ov.querySelector('#scanFermer').onclick = fermer;
+  try{ scanFlux = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false }); }
+  catch(e){ fermer(); U.msg = { t:'err', x:'Caméra inaccessible : autorise la caméra pour STLS LOG, ou saisis le n° de l\'étiquette.' }; render(); return; }
+  video.srcObject = scanFlux; try{ await video.play(); }catch(e){}
+  var det = null;
+  try{ if('BarcodeDetector' in window){ var fm = await window.BarcodeDetector.getSupportedFormats(); if(fm.indexOf('qr_code') >= 0) det = new window.BarcodeDetector({ formats: ['qr_code'] }); } }catch(e){}
+  var lect = null; if(!det){ try{ lect = await chargerJsQR(); }catch(e){ $('scanMsg').textContent = 'Lecteur de QR code indisponible : vérifie le réseau.'; } }
+  var cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+  (async function boucle(){
+    if(fini) return;
+    var txt = '';
+    try{
+      if(video.readyState >= 2){
+        if(det){ var codes = await det.detect(video); if(codes.length) txt = codes[0].rawValue; }
+        else if(lect){ var w = video.videoWidth, hh = video.videoHeight, k = Math.min(1, 640 / Math.max(w, hh)); cv.width = w*k; cv.height = hh*k; cx.drawImage(video, 0, 0, cv.width, cv.height); var res = lect(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height); if(res) txt = res.data; }
+      }
+    }catch(e){}
+    if(txt){
+      var e = lireEtiquette(txt);
+      if(e){ try{ if(navigator.vibrate) navigator.vibrate(120); }catch(x){} fermer(); if(U.vue === 'devoye'){ U.etiquette = e; render(); } else ouvrirEtiquette(e); return; }
+      $('scanMsg').textContent = 'Ce QR code n\'est pas une étiquette du réseau STLS.';
+    }
+    setTimeout(boucle, 180);
+  })();
+}
+
+// ---------- démarrage ----------
+(function(){
+  // ancienne étiquette renvoyée par le TMS (lien ?r=…) : lue après connexion, puis l'adresse est nettoyée
+  var q = new URLSearchParams(location.search);
+  if(q.get('r')){ U.etiquette = { ag: q.get('ag') || '', ln: q.get('r'), item: q.get('item') || '', total: q.get('total') || '', ancien: true }; try{ history.replaceState({}, '', location.pathname); }catch(e){} }
+  if(!window.firebase){ $('app').innerHTML = '<div class="msg"><div class="logo">STLS <b>LOG</b></div><p class="ligne">Connexion impossible : vérifie le réseau.</p></div>'; return; }
+  firebase.initializeApp(firebaseConfig); auth = firebase.auth(); db = firebase.firestore();
+  auth.onAuthStateChanged(async function(user){
+    U.user = user; U.compte = null;
+    if(!user){ render(); return; }
+    try{
+      var g = await db.collection('stls_depot').doc('global').get(), d = g.exists ? g.data() : {};
+      U.compte = ((d.globalSecurity || {}).accounts || {})[user.uid] || null;
+      U.agences = (d.agenciesList || []).slice().sort(function(a, b){ return String(a.code).localeCompare(String(b.code)); });
+    }catch(e){ U.compte = null; }
+    if(U.compte && U.etiquette && U.vue === 'accueil'){ ouvrirEtiquette(U.etiquette); return; }
+    render();
+  });
+  if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function(){});
+})();
+</script>
+</body>
+</html>

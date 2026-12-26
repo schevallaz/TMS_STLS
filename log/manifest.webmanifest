@@ -1,0 +1,16 @@
+{
+  "name": "STLS LOG",
+  "short_name": "STLS LOG",
+  "description": "STLS LOG — lecture sécurisée des étiquettes du réseau STLS, colis dévoyés",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f5f8",
+  "theme_color": "#1b2a4a",
+  "lang": "fr",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

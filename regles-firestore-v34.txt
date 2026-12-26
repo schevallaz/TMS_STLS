@@ -1,4 +1,4 @@
-// Version 34 : v33 + position en direct du camion (stls_livreur/{jeton}/position/live : ecrite par STLS DRIVE pendant la tournee, champs controles ; lue par le TMS pour la carte de la flotte).
+// Version 34 : v33 + colis devoyes du reseau (stls_devoyes, STLS LOG) + position en direct du camion (stls_livreur/{jeton}/position/live : ecrite par STLS DRIVE pendant la tournee, champs controles ; lue par le TMS pour la carte de la flotte).
 // Version 33 : v32 + code manuel STLS DRIVE (stls_code : code court donne par l'exploitation, lu par son identifiant uniquement, jamais liste sans compte, valable tant que le lien est actif et non expire ; cree et desactive par le TMS).
 // Version 32 : v31 + suivi de livraison du client final (stls_suivi : fiche publique lue par son identifiant, creee par le TMS, etape et position du camion mises a jour par l'appli du chauffeur avec des valeurs controlees).
 // Version 31 : v30 + fiche Depot : controles reecrits en version allegee (meme contenu autorise) pour rester sous la limite de 1 000 expressions evaluees par requete, qui refusait les fiches de plusieurs lignes.
@@ -376,6 +376,24 @@ service cloud.firestore {
               && request.resource.data.lon >= -180 && request.resource.data.lon <= 180
               && request.resource.data.le is string && request.resource.data.le.size() <= 40);
       }
+    }
+
+    // ================= Colis devoyes du reseau (v34, appli STLS LOG) =================
+    // Un compte du reseau qui trouve un colis portant une etiquette STLS le declare : la fiche part en « zone souffrance »
+    // de l'agence ou il a ete trouve. Elle est visible par cette agence, par l'agence d'origine de l'etiquette et par les administrateurs.
+    function monAgence() { return comptes()[request.auth.uid].get('agencyCode', ''); }
+    match /stls_devoyes/{id} {
+      allow read: if estCompte()
+        && (estAdmin() || resource.data.agenceTrouve == monAgence() || resource.data.agenceOrigine == monAgence());
+      allow create: if estCompte()
+        && request.resource.data.declarePar.uid == request.auth.uid
+        && request.resource.data.statut == 'en_souffrance'
+        && request.resource.data.labelNumber is string && request.resource.data.labelNumber.size() <= 40;
+      allow update: if estCompte()
+        && (estAdmin() || resource.data.agenceTrouve == monAgence() || resource.data.agenceOrigine == monAgence())
+        && request.resource.data.labelNumber == resource.data.labelNumber
+        && request.resource.data.declarePar == resource.data.declarePar;
+      allow delete: if estAdmin();
     }
 
     // ================= Suivi de livraison du client final (v32) =================
