@@ -661,7 +661,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0113';
+var APP_VERSION = '2026.0114';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -2258,7 +2258,7 @@ function suiviEcouter(){
       var l = []; snap.forEach(function(d){ var e = d.data(); e._id = d.id; l.push(e); });
       l.sort(function(a, b){ return String(a.dateHeureAppareil||'').localeCompare(String(b.dateHeureAppareil||'')); });
       suivi.events[tok] = l;
-      suiviSynchroDemarrage();
+      suiviSynchroDemarrage(); suiviSynchroTransferts();
       renderSuiviTournees();
     }, function(err){ console.error('suivi des tournées', err); });
   }); });
@@ -2273,6 +2273,10 @@ var SUIVI_EVT_NEUTRES = ['lien_ouvert', 'acquittement_modification'];
 // résultat d'un BL d'après les événements : 'livre' | 'echec' | null (une « reprise » annule un échec)
 function suiviResultatBL(b, evs){
   if(b.statut === 'livre') return { etat: 'livre', manuel: true };
+  if(b.transfert && b.transfert.mode === 'ramener'){   // ramené au dépôt pour un collègue : terminé quand la photo à quai est prise
+    var quai = evs.filter(function(e){ return e.bl === b.numero && e.type === 'photo_quai_retour_bl'; }).pop();
+    return quai ? { etat: 'echec', ev: Object.assign({}, quai, { type: 'echec_confirme', motif: 'transfert_ramene', commentaire: 'Ramené au dépôt par transfert camion à camion' }) } : null;
+  }
   var fin = evs.filter(function(e){ return e.bl === b.numero && ['livraison_validee', 'echec_confirme', 'reprise_livraison', 'remise_tournee', 'modification_livraison'].indexOf(e.type) >= 0; }).slice(-1)[0];
   if(!fin || fin.type === 'reprise_livraison' || fin.type === 'remise_tournee' || fin.type === 'modification_livraison') return null;   // modification : livraison rouverte par le livreur
   return { etat: fin.type === 'livraison_validee' ? 'livre' : 'echec', ev: fin };
@@ -2287,6 +2291,100 @@ function suiviPhase(inst){
 }
 // tournée démarrée sur le téléphone du chauffeur : elle passe « en cours » dans le TMS
 var suiviSynchroEnCours = {};
+// ================= Transfert camion à camion =================
+// L'exploitant passe un BL d'une tournée en cours à une autre : « livrer » (l'autre camion récupère et livre), « ramener » (il récupère et
+// rapporte au dépôt) ou « enlèvement » (pas encore chargé : l'enlèvement et la livraison passent à l'autre tournée). Point de rencontre :
+// dernière position GPS du camion qui remet. Preuve : le chauffeur qui reçoit confirme dans STLS DRIVE avec une photo.
+function trRamenePar(b, inst){ return !!(b.transfert && b.transfert.mode === 'ramener' && (b.transfert.vers||{}).instanceId === inst.id); }
+function trChauffeur(inst){
+  var l = inst.livreur || {}, lv = equipeLivreur(l.id) || {};
+  return { instanceId: inst.id, tourneeId: inst.tourneeId, livreurNom: l.nom || '', vehicule: inst.vehicule || '', tel: l.telephone || lv.telephone || lv.tel || '' };
+}
+function trSnap(b){
+  var t = b.transfert;
+  return { id: t.id, bl: b.numero, mode: t.mode, statut: t.statut || 'en_attente', destinataire: b.contremarque || '', client: bonClient(b), colis: b.nbColisTotal || 0, poids: b.poidsTotal || 0, de: t.de, vers: t.vers, point: t.point || null };
+}
+function trDernierePosition(inst){
+  var evs = suiviEvents(inst).filter(function(e){ return typeof e.latitude === 'number' && typeof e.longitude === 'number'; });
+  var e = evs[evs.length - 1]; return e ? { lat: e.latitude, lon: e.longitude, le: e.dateHeureAppareil || '' } : null;
+}
+function trCibles(inst){ return (state.instances||[]).filter(function(i){ return i.id !== inst.id && i.date === inst.date && ['brouillon','preparation','validee','en_cours'].indexOf(i.statut) >= 0; }); }
+async function transfererBL(numero, instA, instB, mode){
+  var b = state.bons.find(function(x){ return x.numero === numero; }); if(!b) return;
+  var par = currentIdentity(), now = new Date().toISOString(), id = 'tr_'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+  var de = trChauffeur(instA), vers = trChauffeur(instB), point = mode === 'enlevement' ? null : trDernierePosition(instA);
+  var tr = { id: id, mode: mode, de: de, vers: vers, point: point, statut: mode === 'enlevement' ? 'fait' : 'en_attente', par: par, le: now };
+  var patch = { tourneeId: instB.tourneeId, tourneeInstanceId: instB.id,
+    affectation: Object.assign({}, b.affectation || {}, { instanceId: instB.id, tourneeId: instB.tourneeId, date: instB.date, par: par, le: now, mode: 'transfert' }),
+    transfert: tr, historiqueTransferts: (b.historiqueTransferts||[]).concat([tr]),
+    historiqueAffectations: (b.historiqueAffectations||[]).concat([{ action: 'transfert_'+mode, instanceId: instB.id, depuis: instA.id, tourneeId: instB.tourneeId, date: instB.date, par: par, le: now }]) };
+  if(b.statut === 'affecte_tournee' || !b.statut) patch.statut = 'affecte_tournee';
+  // enlèvement : l'étape de chargement quitte la tournée A (si plus aucun BL n'en a besoin) et rejoint la tournée B
+  if(mode === 'enlevement'){
+    var lieux = frLieuxBL(b).filter(function(l){ return l !== 'depot'; });
+    if(instA.feuilleRoute && Array.isArray(instA.feuilleRoute.etapes)){
+      var restA = bonsDeInstance(instA).filter(function(x){ return x.numero !== numero; });
+      lieux.forEach(function(l){ if(restA.some(function(x){ return frLieuxBL(x).indexOf(l) >= 0; })) return; var cn = l.replace('collecte_', ''); instA.feuilleRoute.etapes = instA.feuilleRoute.etapes.filter(function(e){ return !(e.type === 'chargement' && e.collecte === cn); }); });
+    }
+    if(instB.feuilleRoute && Array.isArray(instB.feuilleRoute.etapes)){
+      lieux.forEach(function(l){ var cn = l.replace('collecte_', ''); if(!instB.feuilleRoute.etapes.some(function(e){ return e.type === 'chargement' && e.collecte === cn; })) instB.feuilleRoute.etapes.push({ type: 'chargement', collecte: cn }); });
+    }
+  }
+  await saveBonPatch(numero, patch);
+  instA.historique = (instA.historique||[]).concat([{ action: 'transfert_sortant', bl: numero, vers: instB.id, mode: mode, par: par, le: now }]);
+  instB.historique = (instB.historique||[]).concat([{ action: 'transfert_entrant', bl: numero, depuis: instA.id, mode: mode, par: par, le: now }]);
+  await saveInstance(instA); await saveInstance(instB);
+  await republierSiLien(instA, 'retrait', numero);
+  await republierSiLien(instB, 'ajout', numero);
+  banner('🔀 BL '+numero+' : '+({ livrer: 'à récupérer et livrer', ramener: 'à récupérer et ramener au dépôt', enlevement: 'enlèvement et livraison' }[mode])+' par '+instB.tourneeId+(vers.livreurNom ? ' ('+vers.livreurNom+')' : ''));
+}
+var trSynchroEnCours = {};
+async function suiviSynchroTransferts(){
+  var att = state.bons.filter(function(b){ return b.transfert && b.transfert.statut === 'en_attente'; });
+  for(var i = 0; i < att.length; i++){
+    var b = att[i], t = b.transfert, instB = state.instances.find(function(x){ return x.id === (t.vers||{}).instanceId; });
+    if(!instB || trSynchroEnCours[t.id]) continue;
+    var ev = suiviEvents(instB).filter(function(e){ return e.bl === b.numero && e.type === 'transfert_recu'; }).pop();
+    if(!ev) continue;
+    trSynchroEnCours[t.id] = true;
+    try{
+      var t2 = Object.assign({}, t, { statut: 'recu', recuLe: ev.dateHeureAppareil || new Date().toISOString() });
+      await saveBonPatch(b.numero, { transfert: t2 });
+      var instA = state.instances.find(function(x){ return x.id === (t.de||{}).instanceId; });
+      if(instA) await republierSiLien(instA, 'modification', b.numero);
+      refreshAllBonLists();
+    }catch(e){ console.error('synchro transfert', e); delete trSynchroEnCours[t.id]; }
+  }
+}
+function trModal(inst, numero){
+  var b = state.bons.find(function(x){ return x.numero === numero; }), cibles = trCibles(inst); if(!b) return;
+  var pos = trDernierePosition(inst);
+  var ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,20,25,.6);z-index:9999;display:flex;align-items:center;justify-content:center;padding:14px;';
+  var modes = [['livrer', '🚚➡️🚚 L\'autre camion récupère et livre', 'La marchandise est dans ce camion : elle passe dans l\'autre, qui fait la livraison.'],
+    ['ramener', '↩️ L\'autre camion récupère et ramène au dépôt', 'La marchandise est dans ce camion : l\'autre la récupère et la dépose à quai au retour.'],
+    ['enlevement', '📦 Enlèvement à faire par l\'autre camion', 'La marchandise n\'est pas encore chargée : l\'enlèvement et la livraison passent à l\'autre tournée.']];
+  ov.innerHTML = '<div style="background:#fff;border-radius:16px;padding:18px;max-width:520px;width:100%;max-height:92vh;overflow:auto;">'+
+    '<div style="font-weight:800;font-size:17px;">🔀 Transfert camion à camion</div>'+
+    '<div class="sub" style="margin:4px 0 12px;">BL '+escapeHtml(numero)+' — '+escapeHtml(b.contremarque||'')+' · '+(b.nbColisTotal||0)+' colis · '+(b.poidsTotal||0).toFixed(0)+' kg<br>Depuis '+escapeHtml(inst.tourneeId)+((inst.livreur||{}).nom ? ' ('+escapeHtml(inst.livreur.nom)+')' : '')+'</div>'+
+    (cibles.length ? '<label style="font-weight:700;font-size:13px;">Tournée qui reçoit</label><select id="trCible" style="width:100%;padding:10px;border:1px solid var(--line-strong);border-radius:9px;font-size:15px;margin:4px 0 12px;">'+
+      cibles.map(function(i){ return '<option value="'+escapeHtml(i.id)+'">'+escapeHtml(i.tourneeId)+' · '+escapeHtml((i.livreur||{}).nom || 'chauffeur non affecté')+(i.vehicule ? ' · '+escapeHtml(i.vehicule) : '')+' · '+escapeHtml((INSTANCE_STATUTS[i.statut]||{}).label || i.statut)+(i.lienActif ? '' : ' · ⚠ pas de lien STLS DRIVE')+'</option>'; }).join('')+'</select>'+
+      modes.map(function(m, k){ return '<label style="display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px;cursor:pointer;"><input type="radio" name="trMode" value="'+m[0]+'"'+(k ? '' : ' checked')+' style="margin-top:3px;"><span><strong>'+m[1]+'</strong><br><span class="sub">'+m[2]+'</span></span></label>'; }).join('')+
+      '<div class="sub" style="margin:8px 0;">📍 Point de rencontre : '+(pos ? 'dernière position du camion qui remet ('+escapeHtml(pos.le ? fmtDateHeure(pos.le) : '')+') — <a href="https://www.google.com/maps?q='+pos.lat+','+pos.lon+'" target="_blank" rel="noopener">voir sur la carte</a>' : '<span style="color:#c0392b;">position du camion inconnue (pas encore de point GPS) : les chauffeurs conviendront du lieu par téléphone</span>')+'</div>'+
+      '<div class="sub">Le chauffeur qui reçoit confirme dans STLS DRIVE avec une photo ; les deux applis sont mises à jour tout de suite.</div>'
+      : '<div class="sub" style="color:#c0392b;">Aucune autre tournée ce jour-là. Crée d\'abord la tournée qui doit recevoir (une tournée EXPRESS par exemple).</div>')+
+    '<div class="btn-row" style="margin-top:12px;"><button class="btn ghost" id="trAnnuler">Annuler</button>'+(cibles.length ? '<button class="btn accent" id="trValider">🔀 Transférer</button>' : '')+'</div></div>';
+  document.body.appendChild(ov);
+  var fermer = function(){ ov.remove(); };
+  ov.querySelector('#trAnnuler').addEventListener('click', fermer);
+  var bv = ov.querySelector('#trValider');
+  if(bv) bv.addEventListener('click', async function(){
+    var instB = state.instances.find(function(x){ return x.id === ov.querySelector('#trCible').value; }), mode = ov.querySelector('input[name="trMode"]:checked').value;
+    if(!instB) return;
+    bv.disabled = true; bv.textContent = 'Transfert…';
+    try{ await transfererBL(numero, inst, instB, mode); fermer(); refreshAllBonLists(); renderTourneesPlanifiees(); }
+    catch(e){ console.error('transfert', e); banner('⚠ Transfert impossible : '+e.message); bv.disabled = false; bv.textContent = '🔀 Transférer'; }
+  });
+}
 async function suiviSynchroDemarrage(){
   for(var i = 0; i < (state.instances||[]).length; i++){
     var inst = state.instances[i];
@@ -5785,9 +5883,11 @@ function renderTourneesPlanifiees(){
           '<div class="sub">'+escapeHtml([adr.cp, adr.ville].filter(Boolean).join(' '))+(tels ? ' · '+tels : '')+' · '+(b.poidsTotal||0).toFixed(1)+' kg · '+(b.nbColisTotal||0)+' colis</div>'+
           (presta.length ? '<div class="sub"><strong>'+presta.join(' + ')+'</strong></div>' : '')+
           (b.instructions ? '<div class="sub" style="font-style:italic;">« '+escapeHtml(b.instructions)+' »</div>' : '')+
+          (b.transfert && (b.transfert.vers||{}).instanceId === inst.id && b.transfert.mode !== 'enlevement' ? '<div class="sub" style="color:'+(b.transfert.statut === 'recu' ? '#1e8e3e' : '#1f6fb2')+';font-weight:700;">🔀 '+(b.transfert.mode === 'ramener' ? 'À ramener au dépôt' : 'À livrer')+' — marchandise à récupérer auprès de '+escapeHtml(b.transfert.de.tourneeId+(b.transfert.de.livreurNom ? ' ('+b.transfert.de.livreurNom+')' : ''))+' : '+(b.transfert.statut === 'recu' ? '✅ reçue'+(b.transfert.recuLe ? ' à '+escapeHtml(fmtDateHeure(b.transfert.recuLe).split(' ').pop()) : '') : '⏳ en attente de réception')+'</div>' : '')+
           '<div class="btn-row"><button class="btn ghost plan-pdf" data-numero="'+nA+'">📄 BL</button>'+
             '<button class="btn ghost plan-open" data-numero="'+nA+'">⚙️ Fiche</button>'+
             (modif ? '<button class="btn ghost plan-remove" data-numero="'+nA+'">↩ Retirer</button>' : '')+
+            ((inst.statut === 'validee' || enCours) && !livre && !(b.transfert && b.transfert.statut === 'en_attente') ? '<button class="btn ghost plan-transfert" data-numero="'+nA+'" data-instance="'+escapeHtml(inst.id)+'">🔀 Camion à camion</button>' : '')+
             (enCours && !livre ? '<button class="btn primary pl-livre" data-numero="'+nA+'">📦 Livré</button><button class="btn ghost pl-nonlivre" data-numero="'+nA+'">Non livré</button>' : '')+'</div>'+
           (envoye ? '<div class="btn-row"><button class="btn ghost preuve-toggle" data-numero="'+nA+'" data-instance="'+escapeHtml(inst.id)+'">🔍 Preuves et suivi</button></div><div id="preuves-'+nA+'" style="display:none;margin-top:6px;"></div>' : '')+
         '</div>';
@@ -5819,6 +5919,7 @@ function renderTourneesPlanifiees(){
   var on = function(sel, fn){ Array.prototype.forEach.call(el.querySelectorAll(sel), function(btn){ btn.addEventListener('click', function(ev){ ev.preventDefault(); fn(btn); }); }); };
   on('.plan-pdf', function(btn){ var b = state.bons.find(function(x){ return x.numero===btn.getAttribute('data-numero'); }); if(b) generateBLPdf(b); });
   on('.plan-open, .plan-orph', function(btn){ openBonFiche(btn.getAttribute('data-numero')); });
+  on('.plan-transfert', function(btn){ var i = state.instances.find(function(x){ return x.id === btn.getAttribute('data-instance'); }); if(i) trModal(i, btn.getAttribute('data-numero')); });
   on('.plan-remove', async function(btn){
     var n = btn.getAttribute('data-numero');
     var motif = prompt('Retirer le BL '+n+' de cette tournée. Motif (facultatif) :');
@@ -6236,8 +6337,9 @@ function snapCoordsBL(b){
   return { lat: null, lon: null };
 }
 function snapshotLivreur(inst, version, modifications){
-  var bonsFr = frOrdreBLs(inst, bonsDeInstance(inst));
-  var bons = bonsFr || bonsDeInstance(inst).slice().sort(function(a,b){
+  var tousBons = bonsDeInstance(inst), bonsLiv = tousBons.filter(function(b){ return !trRamenePar(b, inst); });   // marchandise à ramener pour un collègue : pas une livraison
+  var bonsFr = frOrdreBLs(inst, bonsLiv);
+  var bons = bonsFr || bonsLiv.slice().sort(function(a,b){
     var da = hhmmToMin((a.rdv||{}).creneauDebut), db2 = hhmmToMin((b.rdv||{}).creneauDebut);
     if(da===null && db2!==null) return 1; if(db2===null && da!==null) return -1;
     return (da||0)-(db2||0) || a.numero.localeCompare(b.numero);
@@ -6248,7 +6350,9 @@ function snapshotLivreur(inst, version, modifications){
       statut: inst.statut, livreurNom: l.nom||'', vehicule: inst.vehicule||'', typeTournee: equipeType(inst), equipe: equipeMembres(inst).filter(function(m){ return m && m.nom; }).map(function(m){ return m.nom; }), nbBL: bons.length, version: version, publieLe: new Date().toISOString(), modifications: modifications||[],
       enlevements: calculerEnlevements(bons).concat(frLieuxRetour(inst)), etapes: frEtapesLivreur(inst, bons), kmPrevus: (inst.feuilleRoute && inst.feuilleRoute.kmPrevus) || null,
       agence: snapAgence(), heureDepartPrevue: heureDepartPrevueInst(inst), lieuxDepart: snapLieuxDepart(),
-      bennesRecyclage: retourClientsBenne().map(function(c){ return { code: c.code, nom: c.nom || c.code, adresse: { adresse1: c.adresse1 || '', cp: c.cp || '', ville: c.ville || '' } }; }) },
+      bennesRecyclage: retourClientsBenne().map(function(c){ return { code: c.code, nom: c.nom || c.code, adresse: { adresse1: c.adresse1 || '', cp: c.cp || '', ville: c.ville || '' } }; }),
+      transfertsEntrants: tousBons.filter(function(b){ return b.transfert && b.transfert.mode !== 'enlevement' && (b.transfert.vers||{}).instanceId === inst.id; }).map(function(b){ return trSnap(b); }),
+      transfertsSortants: state.bons.filter(function(b){ return b.transfert && b.transfert.mode !== 'enlevement' && (b.transfert.de||{}).instanceId === inst.id; }).map(function(b){ return trSnap(b); }) },
     bls: bons.map(function(b, i){
       var adr = b.contremarqueAdresse || {}, r = b.rdv || {}, c = b.contraintes || {};
       return { numero: b.numero, ordre: i+1, client: bonClient(b), destinataire: b.contremarque||'',
@@ -6266,6 +6370,7 @@ function snapshotLivreur(inst, version, modifications){
         portRetour: (b.facturation && b.facturation.mode === 'port_retour') ? { article: b.facturation.articleRepris || '' } : null,
         retour: { reprise: blAReprise(b) ? retourCible(b, 'reprise') : null, echec: retourCible(b, 'echec'), magasin: retourMagasinOrigine(b) },
         suiviId: (b.suiviClient && b.suiviClient.id) || '',
+        transfert: (b.transfert && b.transfert.mode === 'livrer' && (b.transfert.vers||{}).instanceId === inst.id) ? { id: b.transfert.id, mode: 'livrer', de: b.transfert.de } : null,
         incompleteBloquante: !!((factClientDuBL(b) || {}).incompleteBloquante),
         cr: (function(){ var c = crDuBL(b); return c ? { montant: c.montant > 0 ? c.montant : null, aVerifier: !(c.montant > 0), modes: c.modes || [], ordreLibelle: c.ordreLibelle || '', texte: c.texte || '' } : null; })() };
     })
