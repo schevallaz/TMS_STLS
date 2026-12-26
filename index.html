@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Gestion dépôt STLS</title>
-<meta name="app-version" content="2026.0213">
+<meta name="app-version" content="2026.0214">
 <script>
 // Ancienne étiquette (QR = lien « ?r=R000123 ») scannée avec l'appareil photo : rien de l'application n'est affiché,
 // on passe la main à STLS LOG, qui exige un compte du réseau pour lire l'étiquette.
@@ -1670,6 +1670,37 @@
       </div>
       <div class="btn-row">
         <button class="btn accent" id="btnSaveEmailTemplates" style="width:100%;">Enregistrer les modèles</button>
+      </div>
+    </div>
+    </div>
+    <div class="submodule-content" id="sub-parametres-envoyerlog" style="display:none;" data-st="non">
+    <div class="card">
+      <h2>📲 Envoyer l'appli STLS LOG</h2>
+      <p class="hint" style="margin:0 0 12px;">STLS LOG lit les étiquettes du réseau (flux d'un colis, colis dévoyés). La personne se connecte avec <strong>son compte du TMS</strong> : sans compte, l'appli ne montre rien.</p>
+      <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start;">
+        <div style="flex:1;min-width:260px;">
+          <div class="field"><label style="font-weight:700;font-size:13px;">Destinataire</label>
+            <select id="logEnvQui" style="width:100%;padding:10px 11px;border:1px solid var(--line-strong);border-radius:9px;font-size:15px;background:#fff;"></select></div>
+          <div class="field"><label style="font-weight:700;font-size:13px;">Téléphone (WhatsApp / SMS)</label>
+            <input type="tel" id="logEnvTel" inputmode="tel" placeholder="06 12 34 56 78" style="width:100%;padding:10px 11px;border:1px solid var(--line-strong);border-radius:9px;font-size:15px;background:#fff;"></div>
+          <div class="field"><label style="font-weight:700;font-size:13px;">E-mail</label>
+            <input type="email" id="logEnvMail" placeholder="prenom.nom@exemple.fr" style="width:100%;padding:10px 11px;border:1px solid var(--line-strong);border-radius:9px;font-size:15px;background:#fff;"></div>
+          <div class="field"><label style="font-weight:700;font-size:13px;">Message</label>
+            <textarea id="logEnvMsg" rows="9" style="width:100%;padding:10px 11px;border:1px solid var(--line-strong);border-radius:9px;font-size:14px;background:#fff;font-family:inherit;"></textarea></div>
+          <div class="btn-row" style="gap:6px;flex-wrap:wrap;">
+            <a class="btn primary" id="logEnvWa" target="_blank" rel="noopener" style="width:auto;text-decoration:none;text-align:center;">💬 WhatsApp</a>
+            <a class="btn ghost" id="logEnvSms" style="width:auto;text-decoration:none;text-align:center;">✉️ SMS</a>
+            <a class="btn ghost" id="logEnvEmail" style="width:auto;text-decoration:none;text-align:center;">📧 E-mail</a>
+            <button type="button" class="btn ghost" id="logEnvCopier" style="width:auto;">📋 Copier le message</button>
+          </div>
+          <div id="logEnvAvert" class="hint" style="margin-top:6px;color:var(--danger);display:none;"></div>
+        </div>
+        <div style="width:240px;text-align:center;">
+          <div style="font-weight:900;letter-spacing:.04em;color:#1b2a4a;font-size:18px;">STLS <span style="color:#f2b632;">LOG</span></div>
+          <div id="logEnvQr" style="display:flex;justify-content:center;margin:10px 0;min-height:200px;align-items:center;"></div>
+          <div class="hint" style="font-size:12px;">Sur place ? La personne scanne ce code avec l'appareil photo de son téléphone pour ouvrir l'appli.</div>
+          <div id="logEnvUrl" style="font-size:11px;word-break:break-all;color:#666;margin-top:6px;"></div>
+        </div>
       </div>
     </div>
     </div>
@@ -10325,6 +10356,47 @@ async function nettoyageTestExecuter(){
   banner('🧽 Nettoyage terminé : '+bilan.ok+' commande(s) effacée(s)'+(bilan.bloquee ? ', '+bilan.bloquee+' bloquée(s)' : '')+(bilan.autre ? ', '+bilan.autre+' en erreur' : '')+(err.length ? ' — '+err.length+' élément(s) non effacé(s), voir la console' : ''));
   await nettoyageTestCharger();
 }
+// ================= Paramètres › STLS LOG › Envoyer l'appli =================
+function logUrl(){ return new URL('log/', location.href.split('#')[0].split('?')[0]).href; }
+function logMessage(nom){
+  return 'Bonjour'+(nom ? ' '+String(nom).split(' ')[0] : '')+',\n\nVoici STLS LOG, l\'appli pour lire les étiquettes du réseau STLS (flux d\'un colis, colis dévoyés) :\n'+logUrl()+'\n\n'+
+    'À installer une seule fois :\n• Android (Chrome) : menu ⋮ › « Ajouter à l\'écran d\'accueil »\n• iPhone : ouvre le lien dans Safari, bouton Partager › « Sur l\'écran d\'accueil »\n\n'+
+    'Connecte-toi avec ton compte du TMS STLS (e-mail et mot de passe).\n\nSTLS';
+}
+var logEnv = { qui: '', msgModifie: false };
+function logEnvoiRendre(){
+  var sel = document.getElementById('logEnvQui'); if(!sel) return;
+  var comptes = Object.keys((state.globalSecurity||{}).accounts||{}).map(function(uid){ var a = state.globalSecurity.accounts[uid]; return { cle: 'c:'+uid, nom: a.name || a.email || '', mail: a.email || '', tel: a.telephone || '', ag: a.agencyCode || '' }; });
+  var livreurs = (state.base.livreurs||[]).filter(function(l){ return l.actif !== false; }).map(function(l){ return { cle: 'l:'+l.id, nom: l.nom || '', mail: l.email || '', tel: l.telephone || '' }; });
+  var tri = function(a, b){ return a.nom.localeCompare(b.nom, 'fr'); };
+  logEnv.liste = comptes.sort(tri).concat(livreurs.sort(tri));
+  sel.innerHTML = '<option value="">— Choisir une personne (ou saisir téléphone / e-mail) —</option>'+
+    (comptes.length ? '<optgroup label="Comptes du TMS">'+comptes.map(function(c){ return '<option value="'+escapeHtml(c.cle)+'"'+(c.cle === logEnv.qui ? ' selected' : '')+'>'+escapeHtml(c.nom+(c.ag ? ' · agence '+c.ag : '')+(c.mail ? ' — '+c.mail : ''))+'</option>'; }).join('')+'</optgroup>' : '')+
+    (livreurs.length ? '<optgroup label="Livreurs">'+livreurs.map(function(c){ return '<option value="'+escapeHtml(c.cle)+'"'+(c.cle === logEnv.qui ? ' selected' : '')+'>'+escapeHtml(c.nom+(c.tel ? ' — '+c.tel : ''))+'</option>'; }).join('')+'</optgroup>' : '');
+  var msg = document.getElementById('logEnvMsg'), tel = document.getElementById('logEnvTel'), mail = document.getElementById('logEnvMail');
+  if(!sel._log){
+    sel._log = true;
+    sel.addEventListener('change', function(){ logEnv.qui = sel.value; var p = logEnv.liste.find(function(x){ return x.cle === sel.value; }); tel.value = p ? p.tel : ''; mail.value = p ? p.mail : ''; if(!logEnv.msgModifie) msg.value = logMessage(p ? p.nom : ''); logEnvoiLiens(); });
+    tel.addEventListener('input', logEnvoiLiens); mail.addEventListener('input', logEnvoiLiens);
+    msg.addEventListener('input', function(){ logEnv.msgModifie = true; logEnvoiLiens(); });
+    document.getElementById('logEnvCopier').addEventListener('click', async function(){ try{ await navigator.clipboard.writeText(msg.value); }catch(e){ msg.select(); document.execCommand('copy'); } banner('Message copié'); });
+    [['logEnvWa','tel'],['logEnvSms','tel'],['logEnvEmail','mail']].forEach(function(x){ document.getElementById(x[0]).addEventListener('click', function(ev){
+      var ok = x[1] === 'tel' ? !!driveTelIntl(tel.value) : /\S+@\S+\.\S+/.test(mail.value);
+      if(!ok){ ev.preventDefault(); var a = document.getElementById('logEnvAvert'); a.textContent = x[1] === 'tel' ? 'Saisis un numéro de téléphone.' : 'Saisis une adresse e-mail valide.'; a.style.display = 'block'; } }); });
+  }
+  if(!msg.value) msg.value = logMessage('');
+  document.getElementById('logEnvUrl').textContent = logUrl();
+  var q = document.getElementById('logEnvQr');
+  if(!q.childNodes.length){ if(typeof QRCode !== 'undefined') new QRCode(q, { text: logUrl(), width: 200, height: 200, correctLevel: QRCode.CorrectLevel.M }); else q.textContent = 'QR code indisponible (connexion)'; }
+  logEnvoiLiens();
+}
+function logEnvoiLiens(){
+  var telV = document.getElementById('logEnvTel').value, tel = driveTelIntl(telV), mail = document.getElementById('logEnvMail').value.trim(), msg = document.getElementById('logEnvMsg').value;
+  document.getElementById('logEnvWa').href = tel ? 'https://wa.me/'+tel+'?text='+encodeURIComponent(msg) : '#';
+  document.getElementById('logEnvSms').href = tel ? 'sms:'+String(telV).replace(/[^\d+]/g,'')+'?&body='+encodeURIComponent(msg) : '#';
+  document.getElementById('logEnvEmail').href = mail ? 'mailto:'+encodeURIComponent(mail)+'?subject='+encodeURIComponent('STLS LOG — appli de lecture des étiquettes')+'&body='+encodeURIComponent(msg) : '#';
+  if(tel || mail) document.getElementById('logEnvAvert').style.display = 'none';
+}
 // ================= Paramètres › STLS DRIVE › Envoyer l'appli =================
 function driveUrl(){ return new URL('livreur/index.html', location.href.split('#')[0]).href; }
 function driveTelIntl(t){ var d = String(t||'').replace(/[^\d+]/g, ''); if(!d) return ''; if(d.indexOf('+') === 0) return d.slice(1); if(d.indexOf('00') === 0) return d.slice(2); if(d.indexOf('0') === 0 && d.length === 10) return '33'+d.slice(1); return d; }
@@ -15596,6 +15668,7 @@ function showSubmodule(prefix, key){
   if(prefix==='planning' && key==='fichesweb') majTuileFichesWeb(true);
   if(prefix==='parametres' && key==='apercuchauffeur') apercuChauffeurOuvrir(false);
   if(prefix==='parametres' && key==='envoyerdrive') driveEnvoiRendre();
+  if(prefix==='parametres' && key==='envoyerlog') logEnvoiRendre();
   if(prefix==='parametres' && key==='nettoyagetest') nettoyageTestCharger();
   if(prefix==='parametres' && key==='tournees') renderDemarrageParam();
   var grid = document.getElementById(prefix+'TileGrid');
@@ -16011,6 +16084,13 @@ function navCompleter(d){
     d.liens.push({ parentId: 'parametres', childId: 'stlsdrive', position: apresRef ? String(apresRef.position)+'m' : 'z0' });
     d.liens = d.liens.filter(function(l){ return !(l.childId === 'parametres.apercuchauffeur' && l.parentId === 'referentiels'); });
     d.liens.push({ parentId: 'stlsdrive', childId: 'parametres.envoyerdrive', position: 'a00' }, { parentId: 'stlsdrive', childId: 'parametres.apercuchauffeur', position: 'a01' });
+  }
+  if(ids.parametres && !ids.stlslog){
+    d.tuiles.push({ id: 'stlslog', title: 'STLS LOG', icon: '🏷️', route_or_component: { type: 'conteneur' }, position: d.tuiles.length, roles: [], actif: true });
+    if(!ids['parametres.envoyerlog']) d.tuiles.push({ id: 'parametres.envoyerlog', title: 'Envoyer l\'appli', icon: '📲', route_or_component: { type: 'ecran', tab: 'parametres', sub: 'envoyerlog' }, position: d.tuiles.length, roles: [], actif: true });
+    var lDrive = d.liens.filter(function(l){ return l.parentId === 'parametres' && l.childId === 'stlsdrive'; })[0];
+    d.liens.push({ parentId: 'parametres', childId: 'stlslog', position: lDrive ? String(lDrive.position)+'n' : 'z0n' });
+    d.liens.push({ parentId: 'stlslog', childId: 'parametres.envoyerlog', position: 'a00' });
   }
   if(ids.maintenance && !ids['parametres.nettoyagetest']){
     d.tuiles.push({ id: 'parametres.nettoyagetest', title: 'Nettoyage des données de test', icon: '🧽', route_or_component: { type: 'ecran', tab: 'parametres', sub: 'nettoyagetest' }, position: d.tuiles.length, roles: [], actif: true });
@@ -16734,8 +16814,10 @@ function migrerMenusVersTuiles(){
   L(maintenance, [S('sauvegardes', 'Sauvegardes', '💾'), S('corbeille', 'Corbeille', '🗑️'), S('journalsuppr', 'Journal des suppressions', '🗑'), S('nettoyagebl', 'Nettoyage des BL', '🧹'), S('nettoyagetest', 'Nettoyage des données de test', '🧽'), S('integrite', 'Contrôle intégrité stock', '🔍'), S('transfert', 'Transfert entre appareils', '🔄')]);
   var drive = T('stlsdrive', 'STLS DRIVE', '🚚', C);
   L(drive, [S('envoyerdrive', 'Envoyer l\'appli', '📲'), S('apercuchauffeur', 'Aperçu appli chauffeur', '📱')]);
+  var logApp = T('stlslog', 'STLS LOG', '🏷️', C);
+  L(logApp, [S('envoyerlog', 'Envoyer l\'appli', '📲')]);
   var parametres = T('parametres', 'Paramètres', '⚙️', C, { roles: ['manager'] });
-  L(parametres, [referentiels, drive, securite, maintenance, reglementation]);
+  L(parametres, [referentiels, drive, logApp, securite, maintenance, reglementation]);
 
   var sortie = T('sedeconnecter', 'Se déconnecter', '🚪', U('#deconnexion'), { roles: NAV_ROLES.slice() });
   L(NAV_RACINE, [depot, exploitation, economie, parametres, sortie]);
@@ -17352,7 +17434,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0213';
+var APP_VERSION = '2026.0214';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){
