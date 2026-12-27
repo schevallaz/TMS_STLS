@@ -688,7 +688,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0117';
+var APP_VERSION = '2026.0118';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -1323,7 +1323,7 @@ document.addEventListener('click', async function(ev){
 // ================= Suivi de livraison du client final (lien WhatsApp / SMS) =================
 // Fiche publique stls_suivi/<id> (id aléatoire, non devinable) : étape, ville, adresse, rendez-vous ; l'appli du chauffeur
 // met à jour l'étape et la position du camion. Aucune donnée du chauffeur ni lien livreur n'y figure.
-var SUIVI_URL = 'https://schevallaz.github.io/VERSION-001-ETIQUETTES/suivi/?s=';
+var SUIVI_URL = new URL('suivi/?s=', location.href.split('#')[0].split('?')[0]).href;   // même adresse que le TMS (domaine propre tms.stls.fr ou github.io)
 function suiviCol(){ return fsReady() ? db.collection('stls_suivi') : null; }
 function suiviIdAleatoire(){ var c = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', a = crypto.getRandomValues(new Uint8Array(22)); return Array.prototype.map.call(a, function(x){ return c[x % c.length]; }).join(''); }
 function suiviDonnees(b){
