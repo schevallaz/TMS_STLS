@@ -695,7 +695,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0133';
+var APP_VERSION = '2026.0134';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -5725,6 +5725,14 @@ async function rdvPanierDonner(numero, deb, fin){
   await saveBonPatch(numero, patch);
   return true;
 }
+// plage déjà donnée qui commence avant l'heure d'arrivée possible (départ + trajet direct) → plage corrigée de même largeur
+function rdvPlageACorriger(l, p, G){
+  if(!l || l.auPlusTot == null || !p || !p.deb || !p.fin) return null;
+  var d = hhmmToMin(p.deb), f = hhmmToMin(p.fin), dep = G && G.depart ? hhmmToMin(G.depart) : null;
+  var q = rdvPlageAutour(l.eta, (f > d ? f - d : rdvPanier.largeur), dep, l.auPlusTot), qd = hhmmToMin(q.deb);
+  if(d == null || qd == null || d >= qd) return null;
+  return q;
+}
 function rdvPanierMessage(b, p){
   var j = new Date(rdvPanier.jour+'T00:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
   return 'Bonjour, votre livraison STLS'+(b.contremarque ? ' ('+b.contremarque+')' : '')+' est prévue le '+j+(p.fixe === 'imperatif' ? ' à '+p.deb : ' entre '+p.deb+' et '+p.fin)+'. Merci de nous prévenir en cas d\'empêchement. STLS';
@@ -5764,7 +5772,12 @@ function rdvPanierRendre(){
         '<div style="font-size:12px;color:var(--ink-soft);">'+Math.round(x.poids)+' kg · '+x.colis+' colis · ⏱ '+(x.minutes ? fmtMinutes(x.minutes) : '20 min')+' sur place'+(a.tel1 ? ' · 📞 '+escapeHtml(a.tel1) : '')+(R ? ' · arrivée estimée <strong style="color:'+(l.retard ? '#c0392b' : 'var(--ink)')+';">'+frHeureMin(l.eta)+'</strong>'+(l.retard ? ' ⚠ en retard' : '') : '')+'</div>';
       if(p){
         if(p.fixe === 'imperatif') ligne += '<div style="font-size:12.5px;margin-top:4px;color:#c0392b;font-weight:700;">⏰ Heure impérative '+escapeHtml(p.deb)+' (fixe)</div>';
-        else if(p.fixe === 'donne') ligne += '<div style="font-size:12.5px;margin-top:4px;color:#1e8e3e;font-weight:700;">✔ Plage donnée : '+escapeHtml(p.deb+'–'+p.fin)+'</div>';
+        else if(p.fixe === 'donne'){
+          ligne += '<div style="font-size:12.5px;margin-top:4px;color:#1e8e3e;font-weight:700;">✔ Plage donnée : '+escapeHtml(p.deb+'–'+p.fin)+'</div>';
+          var cor = rdvPlageACorriger(l, p, R);
+          if(cor) ligne += '<div style="font-size:12.5px;margin-top:4px;color:#b45309;font-weight:700;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">⚠ Cette plage commence avant l\'heure où le camion peut y être ('+cor.deb+')'+
+            '<button type="button" class="btn ghost rdvpan-corriger" data-n="'+escapeHtml(b.numero)+'" data-deb="'+cor.deb+'" data-fin="'+cor.fin+'" style="width:auto;padding:3px 8px;font-size:12px;">Corriger en '+cor.deb+'–'+cor.fin+'</button></div>';
+        }
         else ligne += '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:5px;font-size:12.5px;">Plage proposée <input type="time" class="rdvpan-deb" data-n="'+escapeHtml(b.numero)+'" value="'+p.deb+'" style="padding:3px 5px;border:1px solid var(--line-strong);border-radius:6px;"> – <input type="time" class="rdvpan-fin" data-n="'+escapeHtml(b.numero)+'" value="'+p.fin+'" style="padding:3px 5px;border:1px solid var(--line-strong);border-radius:6px;">'+
           '<button type="button" class="btn primary rdvpan-donner" data-n="'+escapeHtml(b.numero)+'" style="width:auto;padding:4px 10px;">✅ Donner au client</button></div>';
         ligne += '<button type="button" class="btn ghost rdvpan-copier" data-n="'+escapeHtml(b.numero)+'" style="width:auto;padding:3px 8px;margin-top:4px;font-size:12px;">📋 Copier le message client</button>';
@@ -5784,6 +5797,11 @@ function rdvPanierRendre(){
   Array.prototype.forEach.call(card.querySelectorAll('.rdvpan-donner'), function(bt){ bt.addEventListener('click', async function(){
     var n = bt.getAttribute('data-n'), deb = card.querySelector('.rdvpan-deb[data-n="'+n+'"]').value, fin = card.querySelector('.rdvpan-fin[data-n="'+n+'"]').value;
     bt.disabled = true; if(await rdvPanierDonner(n, deb, fin)){ banner('BL '+n+' : plage '+deb+'–'+fin+' donnée'); refreshAllBonLists(); } rdvPanierRendre();
+  }); });
+  Array.prototype.forEach.call(card.querySelectorAll('.rdvpan-corriger'), function(bt){ bt.addEventListener('click', async function(){
+    var n = bt.getAttribute('data-n'), deb = bt.getAttribute('data-deb'), fin = bt.getAttribute('data-fin');
+    if(!confirm('BL '+n+' : remplacer la plage donnée par '+deb+'–'+fin+' ?\nPense à prévenir le client (bouton « Copier le message client »).')) return;
+    bt.disabled = true; if(await rdvPanierDonner(n, deb, fin)){ banner('BL '+n+' : plage corrigée en '+deb+'–'+fin+', préviens le client'); refreshAllBonLists(); } rdvPanierRendre();
   }); });
   Array.prototype.forEach.call(card.querySelectorAll('.rdvpan-tous'), function(bt){ bt.addEventListener('click', async function(){
     var R = rdvPanier.res.groupes.find(function(x){ return x.cle === bt.getAttribute('data-g'); }); if(!R) return;
