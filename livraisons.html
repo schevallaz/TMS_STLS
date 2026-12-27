@@ -661,7 +661,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0115';
+var APP_VERSION = '2026.0116';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -1429,12 +1429,19 @@ function renderBLManagePanel(numero, boxId){
   html += '<div class="field"><label>Instruction / Observation</label><textarea id="bl-instr-'+numero+'" style="width:100%;min-height:56px;padding:8px;border:1px solid var(--line-strong);border-radius:8px;font-family:inherit;font-size:14px;">'+escapeHtml(b.instructions||'')+'</textarea></div>';
   html += '<div class="btn-row"><button class="btn primary" id="bl-savectrl-'+numero+'" style="width:100%;">Enregistrer et contrôler</button></div>';
 
-  html += '<div id="bl-fact-'+numero+'"></div>';
-  html += '<div id="bl-retour-'+numero+'"></div>';
+  // deux menus séparés : ✏️ Modification (informations, contraintes, RDV, retour) et 💶 Facturation
+  var vue = blVue[numero] === 'fact' ? 'fact' : 'modif', fr = factCalcul(b);
+  var pastille = fr.statut === 'ok' ? '<span style="font-size:11.5px;font-weight:700;color:#1e8e3e;"> · '+factEur(fr.totalHt)+' HT</span>' : (fr.statut === 'zero' ? '<span style="font-size:11.5px;color:#6b7280;"> · valeur 0</span>' : '<span style="font-size:11.5px;color:#c0392b;"> · ⛔ à compléter</span>');
+  html = '<div class="blv-seg" data-numero="'+escapeHtml(numero)+'" style="display:flex;gap:6px;margin:0 0 12px;padding:4px;background:#f1f3f1;border-radius:12px;">'+
+      '<button type="button" class="blv-btn" data-vue="modif" style="flex:1;border:0;border-radius:9px;padding:9px 10px;font-weight:700;font-size:14px;cursor:pointer;'+(vue === 'modif' ? 'background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12);color:var(--ink);' : 'background:transparent;color:var(--ink-soft);')+'">✏️ Modification</button>'+
+      '<button type="button" class="blv-btn" data-vue="fact" style="flex:1;border:0;border-radius:9px;padding:9px 10px;font-weight:700;font-size:14px;cursor:pointer;'+(vue === 'fact' ? 'background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12);color:var(--ink);' : 'background:transparent;color:var(--ink-soft);')+'">💶 Facturation'+pastille+'</button></div>'+
+    '<div class="blv-zone" data-vue="modif"'+(vue === 'modif' ? '' : ' style="display:none;"')+'>'+html+'<div id="bl-retour-'+numero+'"></div></div>'+
+    '<div class="blv-zone" data-vue="fact"'+(vue === 'fact' ? '' : ' style="display:none;"')+'><div id="bl-fact-'+numero+'"></div></div>';
   html += '<div id="bl-suivicl-'+numero+'">'+suiviClientHtml(numero)+'</div>';
   html += '<div id="bl-actions-'+numero+'" style="margin-top:14px;"></div>';
 
   box.innerHTML = html;
+  Array.prototype.forEach.call(box.querySelectorAll('.blv-seg .blv-btn'), function(bt){ bt.addEventListener('click', function(){ blChoisirVue(numero, bt.getAttribute('data-vue'), box); }); });
   majTempsPanneauBL(numero);
   retourBrouillons[numero] = null;
   renderBLFacturation(numero);
@@ -1510,8 +1517,19 @@ function renderBLManagePanel(numero, boxId){
 }
 
 function blMarchandiseEditable(b){ return !!(b && b.type === 'collecte' && b.origineCollecte && ['livre', 'retourne', 'annule'].indexOf(b.statut) < 0); }
-// place la vue sur la section 💶 Facturation du panneau d'un BL (les actions, dont l'envoi à validation exploitant, sont juste dessous)
+// menu du panneau d'un BL : « modif » (✏️ Modification) ou « fact » (💶 Facturation) — sans redessiner : les saisies en cours restent
+var blVue = {};
+function blChoisirVue(numero, vue, box){
+  blVue[numero] = vue === 'fact' ? 'fact' : 'modif';
+  if(!box){ var fz = document.getElementById('bl-fact-'+numero), zz = fz && fz.closest('.blv-zone'); box = zz && zz.parentNode; }
+  if(!box) return;
+  Array.prototype.forEach.call(box.querySelectorAll('.blv-zone'), function(z){ z.style.display = z.getAttribute('data-vue') === blVue[numero] ? '' : 'none'; });
+  Array.prototype.forEach.call(box.querySelectorAll('.blv-seg .blv-btn'), function(bt){ var on = bt.getAttribute('data-vue') === blVue[numero];
+    bt.style.background = on ? '#fff' : 'transparent'; bt.style.boxShadow = on ? '0 1px 3px rgba(0,0,0,.12)' : 'none'; bt.style.color = on ? 'var(--ink)' : 'var(--ink-soft)'; });
+}
+// ouvre le menu 💶 Facturation du panneau d'un BL (les actions, dont l'envoi à validation exploitant, sont juste dessous)
 function blAllerFacturation(numero){
+  blChoisirVue(numero, 'fact');
   setTimeout(function(){ var f = document.getElementById('bl-fact-'+numero); if(f) f.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60);
 }
 // suggestions de communes selon le code postal saisi + contrôle en direct de la commune (avertit, ne bloque pas la saisie)
@@ -8488,7 +8506,8 @@ function renderBonsTab(){
       (b.origineCollecte ? '<div class="sub">📦 Issu de la collecte '+escapeHtml(b.origineCollecte)+(b.numeroCommandeEnlevement ? ' · commande '+escapeHtml(b.numeroCommandeEnlevement) : '')+'</div>' : '')+
       (b.tarifLapeyre ? lapResumeTarif(b.tarifLapeyre) : '')+
       '<div class="btn-row" style="gap:6px;flex-wrap:wrap;">'+
-        '<button class="btn ghost blt-modif" data-n="'+n+'" style="width:auto;padding:6px 10px;font-size:12.5px;">✏️ Modifier</button>'+
+        '<button class="btn ghost blt-modif" data-n="'+n+'" data-vue="modif" style="width:auto;padding:6px 10px;font-size:12.5px;">✏️ Modifier</button>'+
+        '<button class="btn ghost blt-modif" data-n="'+n+'" data-vue="fact" style="width:auto;padding:6px 10px;font-size:12.5px;">💶 Facturation</button>'+
         '<button class="btn ghost blt-pdf" data-n="'+n+'" style="width:auto;padding:6px 10px;font-size:12.5px;">📄 PDF</button>'+
         blBasculeHtml(b)+
         (admin ? '<button class="btn ghost blt-suppr" data-n="'+n+'" style="width:auto;padding:6px 10px;font-size:12.5px;color:#c0392b;">🗑 Supprimer</button>' : '')+
@@ -8512,7 +8531,9 @@ document.getElementById('blTabList').addEventListener('click', function(ev){
   var dv = t.closest('.blt-dev');
   if(dv){ var nd = dv.getAttribute('data-n'); if(blTab.developpe[nd]){ delete blTab.developpe[nd]; delete blTab.panneau[nd]; } else blTab.developpe[nd] = true; renderBonsTab(); return; }
   var m = t.closest('.blt-modif'), p = t.closest('.blt-pdf'), s = t.closest('.blt-suppr');
-  if(m){ var n = m.getAttribute('data-n'), box = document.getElementById('bltab-panel-'+n); if(box.style.display==='block' && blTab.panneau[n]){ box.style.display = 'none'; delete blTab.panneau[n]; return; } blTab.panneau[n] = true; renderBLManagePanel(n, 'bltab-panel-'+n); box.style.display = 'block'; return; }
+  if(m){ var n = m.getAttribute('data-n'), vueM = m.getAttribute('data-vue') === 'fact' ? 'fact' : 'modif', box = document.getElementById('bltab-panel-'+n);
+    if(box.style.display==='block' && blTab.panneau[n]){ if((blVue[n] || 'modif') === vueM){ box.style.display = 'none'; delete blTab.panneau[n]; } else blChoisirVue(n, vueM, box); return; }
+    blVue[n] = vueM; blTab.panneau[n] = true; renderBLManagePanel(n, 'bltab-panel-'+n); box.style.display = 'block'; return; }
   if(p){ var b = state.bons.find(function(x){ return x.numero===p.getAttribute('data-n'); }); if(b) generateBLPdf(b); return; }
   if(s){ supprimerBLs([s.getAttribute('data-n')]).then(renderBonsTab); }
 });
