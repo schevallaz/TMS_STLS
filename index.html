@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Gestion dépôt STLS</title>
-<meta name="app-version" content="2026.0221">
+<meta name="app-version" content="2026.0222">
 <script>
 // Ancienne étiquette (QR = lien « ?r=R000123 ») scannée avec l'appareil photo : rien de l'application n'est affiché,
 // on passe la main à STLS LOG, qui exige un compte du réseau pour lire l'étiquette.
@@ -750,6 +750,13 @@
     <div class="submodule-content" id="sub-planning-rdv" style="display:none;">
     <div class="card">
       <h2>📞 RDV à proposer <span id="planNb-rdv" style="font-weight:400;color:var(--ink-soft);"></span></h2>
+      <div style="padding:12px 14px;border-radius:12px;background:#eef6f3;border:1px solid #b9e2d3;margin:0 0 12px;">
+        <div style="font-weight:700;margin-bottom:4px;">Les RDV se gèrent maintenant à un seul endroit : Livraisons › Prise de RDV</div>
+        <div class="hint" style="margin:0 0 8px;">Tu y trouves les BL à confirmer, les commandes en stock sans BL (avec ou sans date), les commandes planifiées depuis la carte, les enlèvements et la validation exploitant. La planification sur la carte se fait toujours ici, dans « Commande à livrer ».</div>
+        <a class="btn accent" href="livraisons.html#tab=rdv" style="width:auto;display:inline-block;text-decoration:none;">📞 Ouvrir la Prise de RDV</a>
+        <button type="button" class="btn ghost" id="planRdvAncien" style="width:auto;margin-left:6px;">Voir l'ancienne liste</button>
+      </div>
+      <div id="planRdvAncienBloc" style="display:none;">
       <p class="hint" style="margin:0 0 12px;">Commandes planifiées sur une tournée depuis la carte, par tournée et par client. Rien n'est sorti du stock : propose le RDV au client. <strong>Accepté</strong> : la commande suit le circuit (préparation puis BL) et son BL entre seul dans la tournée planifiée. <strong>Refusé</strong> : la planification est annulée, la marchandise reste en stock.</p>
       <div class="field" style="margin-bottom:12px;"><input type="text" id="planSearch-rdv" placeholder="Rechercher : client, n° étiquette, tournée…"></div>
       <div style="border:1px solid var(--line-strong);border-radius:12px;padding:10px;margin-bottom:14px;">
@@ -763,6 +770,7 @@
         <div id="rdvStockListe"></div>
       </div>
       <div id="planList-rdv"></div>
+      </div>
     </div>
     </div>
     <div class="submodule-content" id="sub-planning-alivrer" style="display:none;">
@@ -1286,6 +1294,7 @@
         <button type="button" class="submodule-tile" data-prefix="parametres" data-key="derogtypes" style="border:1px solid var(--line-strong);border-radius:12px;padding:16px;text-align:center;background:#fff;cursor:pointer;font-family:inherit;"><div style="font-size:28px;margin-bottom:6px;">🔓</div><div style="font-weight:700;color:var(--ink);">Types de dérogation</div></button>
         <button type="button" class="submodule-tile" data-prefix="parametres" data-key="itineraires" style="border:1px solid var(--line-strong);border-radius:12px;padding:16px;text-align:center;background:#fff;cursor:pointer;font-family:inherit;"><div style="font-size:28px;margin-bottom:6px;">🧭</div><div style="font-weight:700;color:var(--ink);">Modes d'itinéraire</div></button>
         <button type="button" class="submodule-tile" data-prefix="parametres" data-key="prestatypes" style="border:1px solid var(--line-strong);border-radius:12px;padding:16px;text-align:center;background:#fff;cursor:pointer;font-family:inherit;"><div style="font-size:28px;margin-bottom:6px;">🚚</div><div style="font-weight:700;color:var(--ink);">Types de prestation de livraison</div></button>
+        <button type="button" class="submodule-tile" data-prefix="parametres" data-key="alertes" style="border:1px solid var(--line-strong);border-radius:12px;padding:16px;text-align:center;background:#fff;cursor:pointer;font-family:inherit;"><div style="font-size:28px;margin-bottom:6px;">⏰</div><div style="font-weight:700;color:var(--ink);">Alertes de flux</div></button>
         <button type="button" class="submodule-tile" data-prefix="parametres" data-key="tempsliv" style="border:1px solid var(--line-strong);border-radius:12px;padding:16px;text-align:center;background:#fff;cursor:pointer;font-family:inherit;"><div style="font-size:28px;margin-bottom:6px;">⏱️</div><div style="font-weight:700;color:var(--ink);">Temps de livraison</div></button>
         <button type="button" class="submodule-tile" data-prefix="parametres" data-key="echellepoids" style="border:1px solid var(--line-strong);border-radius:12px;padding:16px;text-align:center;background:#fff;cursor:pointer;font-family:inherit;"><div style="font-size:28px;margin-bottom:6px;">🎨</div><div style="font-weight:700;color:var(--ink);">Échelle de poids de la carte</div></button>
         <button type="button" class="submodule-tile" data-prefix="parametres" data-key="nomapp" style="border:1px solid var(--line-strong);border-radius:12px;padding:16px;text-align:center;background:#fff;cursor:pointer;font-family:inherit;"><div style="font-size:28px;margin-bottom:6px;">🏷️</div><div style="font-weight:700;color:var(--ink);">Nom de l'application</div></button>
@@ -1442,6 +1451,13 @@
       <h2>🧭 Modes d'itinéraire</h2>
       <p class="hint" style="margin:0 0 12px;">Méthode de calcul des itinéraires, réglable pour chaque usage. Par défaut : le trajet le plus court.</p>
       <div id="itinerairesCorps"></div>
+    </div>
+    </div>
+    <div class="submodule-content" id="sub-parametres-alertes" style="display:none;">
+    <div class="card">
+      <h2>⏰ Alertes de flux</h2>
+      <p class="hint" style="margin:0 0 12px;">Une commande complète doit sortir à sa date. Ces réglages déclenchent les rappels à l'exploitant (Gestion Dépôt › Planning et Livraisons › Prise de RDV).</p>
+      <div id="alertesFluxCorps"></div>
     </div>
     </div>
     <div class="submodule-content" id="sub-parametres-prestatypes" style="display:none;">
@@ -2377,7 +2393,7 @@ async function loadBase(){
         var d0 = snap.data();
         state.base = {
           clients: d0.clients||[], fournisseurs: d0.fournisseurs||[], transporteurs: d0.transporteurs||[], emplacements: d0.emplacements||DEFAULT_EMPLACEMENTS.slice(),
-          contremarques: d0.contremarques||[], contremarquesCorbeille: d0.contremarquesCorbeille||[], emplacementStatus: d0.emplacementStatus||{}, livreurs: d0.livreurs||[], vehicules: d0.vehicules||[], prestationTypes: d0.prestationTypes||null,
+          contremarques: d0.contremarques||[], contremarquesCorbeille: d0.contremarquesCorbeille||[], emplacementStatus: d0.emplacementStatus||{}, livreurs: d0.livreurs||[], vehicules: d0.vehicules||[], prestationTypes: d0.prestationTypes||null, alertesFlux: d0.alertesFlux||null,
           emailTemplateReserve: d0.emailTemplateReserve || DEFAULT_EMAIL_RESERVE,
           emailTemplateReception: d0.emailTemplateReception || DEFAULT_EMAIL_RECEPTION,
           receivedAtMigrated: !!d0.receivedAtMigrated
@@ -2502,7 +2518,7 @@ function watchBase(){
     if(!d.clients) return; // évite d'écraser avec un doc vide pendant la 1re écriture
     state.base = {
       clients: d.clients||[], fournisseurs: d.fournisseurs||[], transporteurs: d.transporteurs||[], emplacements: d.emplacements||[],
-      contremarques: d.contremarques||[], contremarquesCorbeille: d.contremarquesCorbeille||[], emplacementStatus: d.emplacementStatus||{}, livreurs: d.livreurs||[], vehicules: d.vehicules||[], prestationTypes: d.prestationTypes||null,
+      contremarques: d.contremarques||[], contremarquesCorbeille: d.contremarquesCorbeille||[], emplacementStatus: d.emplacementStatus||{}, livreurs: d.livreurs||[], vehicules: d.vehicules||[], prestationTypes: d.prestationTypes||null, alertesFlux: d.alertesFlux||null,
       emailTemplateReserve: d.emailTemplateReserve || DEFAULT_EMAIL_RESERVE,
       emailTemplateReception: d.emailTemplateReception || DEFAULT_EMAIL_RECEPTION,
       receivedAtMigrated: !!d.receivedAtMigrated
@@ -13698,7 +13714,8 @@ function renderPlanifRdv(){
           }).join('')+actions+'</div>';
       }).join('')+'</div>';
   }).join('') : '<div class="empty">'+(q ? 'Aucun résultat' : 'Aucune commande planifiée. Sélectionne des commandes sur la carte de « Commande à livrer » pour les planifier sur une tournée.')+'</div>';
-  document.getElementById('planCount-rdv').textContent = aProposer;
+  var cmStock = {}; rdvStockCommandes().forEach(function(h){ if(!h.planif && !(h.bonLivraisonId)) cmStock[String(h.contremarque || h.id).trim().toLowerCase()] = 1; });
+  document.getElementById('planCount-rdv').textContent = aProposer + Object.keys(cmStock).length;   // même logique que Livraisons › Prise de RDV (hors BL et enlèvements, comptés là-bas)
   document.getElementById('planSub-rdv').textContent = nbClients ? nbClients+' client'+(nbClients > 1 ? 's' : '')+' planifié'+(nbClients > 1 ? 's' : '') : '';
   document.getElementById('planNb-rdv').textContent = nbClients ? '('+aProposer+' à traiter)' : '';
 }
@@ -13726,6 +13743,7 @@ document.getElementById('planList-rdv').addEventListener('click', async function
   var f = form.querySelector('input'); if(f) f.focus();
 });
 document.getElementById('planSearch-rdv').addEventListener('input', renderPlanifRdv);
+document.getElementById('planRdvAncien').addEventListener('click', function(){ var b = document.getElementById('planRdvAncienBloc'); b.style.display = b.style.display === 'none' ? 'block' : 'none'; this.textContent = b.style.display === 'none' ? 'Voir l\'ancienne liste' : 'Masquer l\'ancienne liste'; });
 // ================= Planning › BL en cours, et alerte « jamais de sortie à 0 kg » =================
 var BL_FINIS = ['livre','retourne','annule'];
 function blEnCoursListe(){ return Object.keys(blDetails).map(function(k){ return blDetails[k]; }).filter(function(b){ return b && BL_FINIS.indexOf(b.statut) < 0; }); }
@@ -13825,13 +13843,47 @@ document.getElementById('planList-fichesweb').addEventListener('click', async fu
 });
 document.getElementById('btnFichesWebTraiter').addEventListener('click', function(){ switchTab('contremarques'); setTimeout(function(){ var x = document.getElementById('fichesRecuesList'); if(x) x.scrollIntoView({ behavior:'smooth', block:'start' }); }, 400); });
 // ---------- alerte dans le Planning : commandes à date impérative pas encore reçues (fiches de livraison Dépôt) ----------
-var DATE_IMPERATIVE_ALERTE_JOURS = 8;
+var DATE_IMPERATIVE_ALERTE_JOURS = 7;   // par défaut ; réglable dans Paramètres › Référentiels › Alertes de flux
+function alerteImperativeJours(){ var r = ((state.base && state.base.alertesFlux) || {}).imperativeJours, v = Number(r); return (r !== '' && r != null && isFinite(v) && v >= 0) ? v : DATE_IMPERATIVE_ALERTE_JOURS; }
+// contremarque à date impérative pas encore complète : au moins une de ses commandes attendues n'est pas reçue
 function commandesImperativeNonRecues(){
-  var auj = new Date(); auj.setHours(0, 0, 0, 0);
-  return (state.historyIndex || []).filter(function(h){ return h && h.dateImperative && !h.receivedAt && !h.deletedAt; }).map(function(h){
-    var j = Math.round((new Date(h.dateImperative+'T00:00:00') - auj) / 86400000); return { h:h, jours:j };
-  }).filter(function(x){ return x.jours <= DATE_IMPERATIVE_ALERTE_JOURS; }).sort(function(a, b){ return a.jours - b.jours; });
+  var auj = new Date(), lim = alerteImperativeJours(), parCm = {}; auj.setHours(0, 0, 0, 0);
+  (state.historyIndex || []).forEach(function(h){
+    if(!h || h.deletedAt || h.exitedAt) return;
+    var k = String(h.contremarqueId || h.contremarque || ('~'+h.id)).trim().toLowerCase();
+    var g = parCm[k] = parCm[k] || { imp: '', manquantes: [] };
+    if(h.dateImperative && (!g.imp || h.dateImperative < g.imp)) g.imp = h.dateImperative;
+    if(!h.receivedAt) g.manquantes.push(h);
+  });
+  var out = [];
+  Object.keys(parCm).forEach(function(k){ var g = parCm[k]; if(!g.imp || !g.manquantes.length) return;
+    var j = Math.round((new Date(g.imp+'T00:00:00') - auj) / 86400000); if(j > lim) return;
+    g.manquantes.forEach(function(h){ out.push({ h: Object.assign({}, h, { dateImperative: h.dateImperative || g.imp }), jours: j }); });
+  });
+  return out.sort(function(a, b){ return a.jours - b.jours; });
 }
+// Paramètres › Référentiels › Alertes de flux
+var alertesFluxEdit = null;
+async function renderAlertesFlux(){
+  var el = document.getElementById('alertesFluxCorps'); if(!el) return;
+  if(!alertesFluxEdit){ var d = {}; try{ if(fsReady()){ var sn = await configDocRef.get(); d = sn.exists ? sn.data() : {}; } }catch(e){ console.error('alertes de flux', e); }
+    alertesFluxEdit = Object.assign({ imperativeJours: DATE_IMPERATIVE_ALERTE_JOURS }, d.alertesFlux || {}); }
+  var admin = !!state.isAdmin, dis = admin ? '' : ' disabled';
+  el.innerHTML = (admin ? '' : '<div class="hint" style="margin-bottom:10px;">Seul un administrateur peut modifier ces réglages.</div>')+
+    '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:14px;">Prévenir quand une commande à date impérative n\'est pas complète à <input type="number" min="0" max="60" step="1" id="alfImpJours" value="'+escapeHtml(String(alertesFluxEdit.imperativeJours))+'" style="width:80px;padding:7px 9px;border:1px solid var(--line-strong);border-radius:8px;font-size:14px;"'+dis+'> jours de sa date</div>'+
+    '<p class="hint" style="margin:0;">Complète = toutes les commandes attendues de la contremarque sont reçues. L\'alerte s\'affiche dans Gestion Dépôt › Planning et en tête de Livraisons › Prise de RDV.</p>'+
+    '<div id="alfMsg" style="margin-top:8px;font-size:12.5px;"></div>'+
+    (admin ? '<div class="btn-row"><button type="button" class="btn accent" id="btnAlfEnregistrer" style="width:100%;">Enregistrer</button></div>' : '');
+}
+document.addEventListener('click', async function(ev){
+  if(!ev.target.closest || !ev.target.closest('#btnAlfEnregistrer')) return;
+  var v = parseInt(document.getElementById('alfImpJours').value, 10), msg = document.getElementById('alfMsg');
+  if(!(v >= 0 && v <= 60)){ msg.style.color = 'var(--danger)'; msg.textContent = '⚠ Indique un nombre de jours entre 0 et 60'; return; }
+  var val = Object.assign({}, alertesFluxEdit || {}, { imperativeJours: v });
+  try{ await configDocRef.set({ alertesFlux: val }, { merge: true }); state.base.alertesFlux = val; alertesFluxEdit = val; banner('Alertes de flux enregistrées'); renderAlertesFlux();
+    setTimeout(function(){ var m = document.getElementById('alfMsg'); if(m){ m.style.color = 'var(--accent)'; m.textContent = '✓ Enregistré.'; } }, 0); if(typeof renderAlerteImperative === 'function') renderAlerteImperative(); }
+  catch(e){ msg.style.color = 'var(--danger)'; msg.textContent = '⚠ Enregistrement impossible ('+((e && e.code) || 'erreur')+')'; }
+});
 function renderAlerteImperative(){
   var el = document.getElementById('planAlerteImperative'); if(!el) return;
   var l = commandesImperativeNonRecues();
@@ -15785,6 +15837,7 @@ function showSubmodule(prefix, key){
   if(prefix==='parametres' && key==='envoyerdrive') driveEnvoiRendre();
   if(prefix==='parametres' && key==='envoyerlog') logEnvoiRendre();
   if(prefix==='parametres' && key==='nettoyagetest') nettoyageTestCharger();
+  if(prefix==='parametres' && key==='alertes') renderAlertesFlux();
   if(prefix==='parametres' && key==='tournees') renderDemarrageParam();
   var grid = document.getElementById(prefix+'TileGrid');
   if(grid) grid.style.display = 'none';
@@ -16206,6 +16259,11 @@ function navCompleter(d){
     var lDrive = d.liens.filter(function(l){ return l.parentId === 'parametres' && l.childId === 'stlsdrive'; })[0];
     d.liens.push({ parentId: 'parametres', childId: 'stlslog', position: lDrive ? String(lDrive.position)+'n' : 'z0n' });
     d.liens.push({ parentId: 'stlslog', childId: 'parametres.envoyerlog', position: 'a00' });
+  }
+  if(ids.referentiels && !ids['parametres.alertes']){
+    d.tuiles.push({ id: 'parametres.alertes', title: 'Alertes de flux', icon: '⏰', route_or_component: { type: 'ecran', tab: 'parametres', sub: 'alertes' }, position: d.tuiles.length, roles: [], actif: true });
+    var fp = d.liens.filter(function(l){ return l.parentId === 'referentiels' && l.childId === 'parametres.prestatypes'; })[0];
+    d.liens.push({ parentId: 'referentiels', childId: 'parametres.alertes', position: fp ? String(fp.position)+'m' : 'z9' });
   }
   if(ids.maintenance && !ids['parametres.nettoyagetest']){
     d.tuiles.push({ id: 'parametres.nettoyagetest', title: 'Nettoyage des données de test', icon: '🧽', route_or_component: { type: 'ecran', tab: 'parametres', sub: 'nettoyagetest' }, position: d.tuiles.length, roles: [], actif: true });
@@ -16939,7 +16997,7 @@ function migrerMenusVersTuiles(){
     S('familles', 'Familles et produits', '🛏️'), S('marchandises', 'Marchandises de la fiche', '📦'), S('livreurs', 'Livreurs', '🧑‍✈️'),
     S('tournees', 'Tournées de livraisons', '🛣️'), S('destinations', 'Destinations de sortie', '🚪'), S('depots', 'Dépôts', '📦'), S('sieges', 'Sièges', '🏛️'),
     S('parcagence', 'Parc agence', '🚐'), S('advalorem', 'Tarif ad valorem', '％'), S('ordreprelevement', 'Ordre de prélèvement', '🧭'),
-    S('etiquettestatuts', 'Étiquette des statuts', '🏷️'), S('emailtemplates', 'Modèles d\'e-mail', '✉️'), S('facturationsupp', 'Suppléments de facturation', '💶'), S('derogtypes', 'Types de dérogation', '🔓'), S('itineraires', 'Modes d\'itinéraire', '🧭'), S('prestatypes', 'Types de prestation de livraison', '🚚'), S('tempsliv', 'Temps de livraison', '⏱️'), S('echellepoids', 'Échelle de poids de la carte', '🎨'), S('nomapp', 'Nom de l\'application', '🏷️')
+    S('etiquettestatuts', 'Étiquette des statuts', '🏷️'), S('emailtemplates', 'Modèles d\'e-mail', '✉️'), S('facturationsupp', 'Suppléments de facturation', '💶'), S('derogtypes', 'Types de dérogation', '🔓'), S('itineraires', 'Modes d\'itinéraire', '🧭'), S('alertes', 'Alertes de flux', '⏰'), S('prestatypes', 'Types de prestation de livraison', '🚚'), S('tempsliv', 'Temps de livraison', '⏱️'), S('echellepoids', 'Échelle de poids de la carte', '🎨'), S('nomapp', 'Nom de l\'application', '🏷️')
   ]);
   var securite = T('securite', 'Sécurité', '🔒', C);
   L(securite, [S('securite', 'Comptes et rôles', '👥'), S('codesuppression', 'Mon code de suppression', '🔐'), S('deconnexion', 'Déconnexion forcée', '🔌')]);
@@ -17569,7 +17627,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0221';
+var APP_VERSION = '2026.0222';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){

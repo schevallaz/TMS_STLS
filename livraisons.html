@@ -288,6 +288,7 @@
       <button type="button" class="rdv-seg-btn" data-rv="aprendre" style="flex:1;border:0;border-radius:11px;padding:11px;font-weight:800;font-size:15px;cursor:pointer;">📞 RDV à prendre <span id="rdvSegNbA"></span></button>
       <button type="button" class="rdv-seg-btn" data-rv="pris" style="flex:1;border:0;border-radius:11px;padding:11px;font-weight:800;font-size:15px;cursor:pointer;">📅 RDV pris <span id="rdvSegNbP"></span></button>
     </div>
+ <div id="rdvAlerteImp" style="display:none;border:1px solid #e3b4b4;background:#fdf6f4;border-radius:12px;padding:10px 12px;margin-bottom:12px;"></div>
     <div class="rdv-vue" data-rv="aprendre">
     <div class="field"><input type="text" id="rdvSearch" placeholder="Rechercher : n° BL, destinataire, ville, code postal, client, n° de commande..."></div>
     <div class="card">
@@ -297,8 +298,13 @@
     </div>
     <div class="card">
       <h2>📦 Commandes en stock sans BL <span id="rdvStockCount" style="font-weight:400;color:var(--ink-soft);"></span></h2>
-      <p class="hint" style="margin:0 0 12px;">Commandes à quai ou en stock, sans BL et sans date prévue, regroupées par contremarque. « RDV obtenu » crée le BL tout seul à la date du rendez-vous, avec toutes ses commandes.</p>
+      <p class="hint" style="margin:0 0 12px;">Commandes à quai ou en stock, sans BL, regroupées par contremarque : les impératives d'abord, puis par date souhaitée, puis les autres. Une commande revenue au dépôt après un échec revient ici dès qu'elle est rangée. « RDV obtenu » crée le BL tout seul à la date du rendez-vous, avec toutes ses commandes.</p>
       <div id="rdvStock"><div class="hint">Chargement…</div></div>
+    </div>
+    <div class="card">
+      <h2>📍 Planifiées depuis la carte <span id="rdvPlanifCount" style="font-weight:400;color:var(--ink-soft);"></span></h2>
+      <p class="hint" style="margin:0 0 12px;">Commandes placées sur une tournée depuis la carte de Gestion Dépôt (Planning › Commande à livrer), par tournée et par client. Propose le RDV au client, puis note sa réponse. <strong>Accepté</strong> : la commande suit le circuit (préparation puis BL) et son BL entre dans la tournée. <strong>Refusé</strong> : la planification est annulée, la commande revient dans « Commandes en stock sans BL ».</p>
+      <div id="rdvPlanif"><div class="hint">Chargement…</div></div>
     </div>
     <div class="card">
       <h2>🏗️ Enlèvements sans date <span id="rdvEnlCount" style="font-weight:400;color:var(--ink-soft);"></span></h2>
@@ -307,7 +313,7 @@
     </div>
     <div class="card">
       <h2>✅ À valider par l'exploitant <span id="rdvValidateCount" style="font-weight:400;color:var(--ink-soft);"></span></h2>
-      <p class="hint" style="margin:0 0 12px;">Rendez-vous pris (ou livraison impérative) : ta validation autorise le BL à entrer dans une tournée.</p>
+      <p class="hint" style="margin:0 0 12px;">Rendez-vous pris : ta validation autorise le BL à entrer dans une tournée. Une livraison impérative passe directement, dès que son RDV est confirmé avec le client.</p>
       <div id="rdvValidateList"></div>
     </div>
     </div>
@@ -689,7 +695,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0125';
+var APP_VERSION = '2026.0126';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -1185,14 +1191,15 @@ function renderBonList(opts){
       return '<div class="bl-ligne" data-numero="'+escapeHtml(b.numero)+'">'+
         '<span class="ck">'+checkbox+'</span>'+
         '<span class="d"'+(b.estImperative?' style="color:#c0392b;" title="Livraison impérative"':'')+'>'+(b.estImperative?'🔴 ':'')+(b.dateLivraisonPrevue ? fmtDate(b.dateLivraisonPrevue) : '<span style="color:var(--ink-soft);font-weight:400;">sans date</span>')+'</span>'+
-        '<span class="cm" title="BL '+escapeHtml(b.numero)+'">'+escapeHtml(b.contremarque||'—')+'</span>'+
+        '<span class="cm" title="BL '+escapeHtml(b.numero)+'">'+escapeHtml(b.contremarque||'—')+((b.reportsClient||[]).length ? ' <span title="Reporté par le client" style="color:#7c3aed;">⏸</span>' : '')+'</span>'+
         '<span class="cl">'+escapeHtml(clientsDuBL(b)||'—')+'</span>'+
         '<span class="st" style="color:'+statutInfo.color+';">'+statutInfo.icon+' '+statutInfo.label+'</span>'+
         '<button type="button" class="bl-oeil" data-numero="'+escapeHtml(b.numero)+'" title="Voir le détail du BL '+escapeHtml(b.numero)+'" aria-label="Voir le détail">👁</button>'+
       '</div>';
     }
     var dispoBanner = (b.disponibleLe && b.disponibleLe > todayIso()) ? '<div class="sub" style="color:#9a6700;font-weight:600;">⏳ Marchandise disponible à partir du '+fmtDate(b.disponibleLe)+(b.numeroCommandeEnlevement?' — commande '+escapeHtml(b.numeroCommandeEnlevement):'')+'</div>' : '';
-    var impBanner = b.estImperative ? '<div class="sub" style="color:#c0392b;font-weight:700;">🔴 LIVRAISON IMPÉRATIVE — '+(b.dateImperative?fmtDate(b.dateImperative):'date à fixer')+'</div>' : '';
+    var repC = (b.reportsClient||[]).slice(-1)[0];
+    var impBanner = (repC ? '<div class="sub" style="color:#7c3aed;font-weight:700;">⏸ Reporté par le client'+(repC.de ? ' du '+fmtDate(repC.de) : '')+' au '+fmtDate(repC.a)+' — '+escapeHtml(repC.motif)+'</div>' : '')+(b.estImperative ? '<div class="sub" style="color:#c0392b;font-weight:700;">🔴 LIVRAISON IMPÉRATIVE — '+(b.dateImperative?fmtDate(b.dateImperative):'date à fixer')+'</div>' : '');
     return '<div class="hist-item">'+
       '<div class="hd"><label style="display:flex;align-items:center;gap:8px;margin:0;">'+checkbox+
       '<span class="nom" style="color:var(--accent);font-weight:700;">BL '+escapeHtml(b.numero)+'</span></label><span style="display:flex;gap:8px;align-items:center;">'+statutBadge+
@@ -1656,7 +1663,7 @@ function renderBLActions(numero){
   } else if(b.statut==='retourne'){
     var rd = b.retourDepot || {};
     html += '<div class="hint" style="font-weight:600;color:#7a7a72;">↩️ BL retourné au dépôt'+(rd.motif?' — '+escapeHtml(rd.motif):'')+(rd.par?' <span style="font-weight:400;">(par '+escapeHtml(rd.par)+(rd.le?' le '+fmtDate(String(rd.le).slice(0,10)):'')+')</span>':'')+'</div>';
-    html += '<div class="hint">La marchandise est repassée par « CDE à Ranger ». Pour la livrer de nouveau, elle devra être préparée dans un nouveau Bon de Préparation, puis un nouveau BL.</div>';
+    html += '<div class="hint">La marchandise est repassée par « CDE à Ranger ». Une fois rangée, elle revient seule dans Prise de RDV › Commandes en stock sans BL : le RDV obtenu avec le client crée le nouveau BL.</div>';
   } else if(b.statut==='annule'){
     var an0 = b.annulation || {};
     html += '<div class="hint" style="font-weight:600;color:#7a7a72;">⛔ BL annulé'+(an0.motif?' — '+escapeHtml(an0.motif):'')+(an0.par?' <span style="font-weight:400;">(par '+escapeHtml(an0.par)+(an0.le?' le '+fmtDate(String(an0.le).slice(0,10)):'')+')</span>':'')+'</div>';
@@ -1665,6 +1672,16 @@ function renderBLActions(numero){
     html += '<div class="hint" style="font-weight:600;color:#7a7a72;">📦 BL livré</div>';
   } else {
     html += '<div class="hint">Complète les informations manquantes ci-dessus pour avancer.</div>';
+  }
+  if(['annule','livre','retourne'].indexOf(b.statut) < 0 && b.type!=='emporte'){   // report demandé par le client : motif et nouvelle date obligatoires (stockage facturable)
+    var repL = (b.reportsClient||[]);
+    if(repL.length) html += '<div class="hint" style="color:#7c3aed;margin-top:8px;">'+repL.map(function(r){ return '⏸ Reporté par le client le '+fmtDate(String(r.le).slice(0, 10))+(r.de ? ' : du '+fmtDate(r.de) : '')+' au '+fmtDate(r.a)+' — '+escapeHtml(r.motif)+(r.par ? ' ('+escapeHtml(r.par)+')' : ''); }).join('<br>')+'</div>';
+    html += '<div class="btn-row" style="margin-top:8px;"><button class="btn ghost bl-act" data-act="reportform" data-numero="'+numero+'" style="width:100%;">⏸ Report demandé par le client</button></div>'+
+      '<div id="bl-report-'+numero+'" style="display:none;border:1px solid #d8c8f5;border-radius:9px;padding:10px;margin-top:6px;background:#faf7ff;">'+
+        '<div class="row2"><div class="field"><label>Nouvelle date (obligatoire)</label><input type="date" id="bl-report-date-'+numero+'" min="'+todayIso()+'"></div>'+
+        '<div class="field"><label>Motif (obligatoire)</label><input type="text" id="bl-report-motif-'+numero+'" placeholder="ex. travaux pas terminés"></div></div>'+
+        '<div class="hint" style="font-size:12px;margin:0 0 6px;">Le BL quitte sa tournée s\'il y était, le RDV passe à la nouvelle date'+(b.estImperative ? ' (la date impérative aussi)' : '')+'. Le report reste noté sur le BL : le stockage en plus est facturable.</div>'+
+        '<div class="btn-row"><button class="btn accent bl-act" data-act="reportsave" data-numero="'+numero+'" style="width:100%;">Enregistrer le report</button></div></div>';
   }
   if(['annule','livre','retourne'].indexOf(b.statut) < 0 && (b.commandeIds||[]).length && b.type!=='emporte'){
     html += '<div class="btn-row" style="margin-top:8px;"><button class="btn ghost bl-act" data-act="retourdepot" data-numero="'+numero+'" style="width:100%;">↩️ Retour de la marchandise au dépôt</button></div>';
@@ -1686,7 +1703,8 @@ function renderBLActions(numero){
           dateHeurePrise: new Date().toISOString(),
           observations: document.getElementById('rdv-obs-'+num).value.trim()
         };
-        await saveBonPatch(num, { rdv: rdv, statut: 'a_valider_exploitant' });
+        var bS = state.bons.find(function(x){ return x.numero === num; }) || {};
+        await saveBonPatch(num, blPatchApresRdv(bS, { rdv: rdv }));
       }
       else if(act==='validexploit'){
         if(!confirm('Confirmer la validation de ce BL pour intégration dans une tournée ?')) return;
@@ -1709,6 +1727,8 @@ function renderBLActions(numero){
         await retirerBLDeTournee(num, motifRet.trim());
       }
       else if(act==='retourdepot'){ if(!(await retourBLAuDepot(num))) return; }
+      else if(act==='reportform'){ var fr = document.getElementById('bl-report-'+num); if(fr) fr.style.display = fr.style.display === 'none' ? 'block' : 'none'; return; }
+      else if(act==='reportsave'){ if(!(await blReporterClient(num, document.getElementById('bl-report-date-'+num).value, document.getElementById('bl-report-motif-'+num).value.trim()))) return; }
       // la liste est réaffichée (badges de statut à jour) puis le panneau du BL est rouvert sur son nouvel état
       refreshAllBonLists();
       if(document.getElementById('bl-panel-'+num)) renderBLManagePanel(num, 'bl-panel-'+num);
@@ -4989,8 +5009,16 @@ async function finalizeLogin(agencyCode){
 }
 
 // ================= Prise de RDV (file d'exploitation) + validation exploitant =================
-function isInRdvQueue(b){
-  return (b.statut==='complet' && !b.estImperative) || b.statut==='a_prendre_rdv' || b.statut==='rdv_en_cours' || blSansDateARdv(b);
+function isInRdvQueue(b){   // impérative comprise : le RDV confirmé avec le client reste obligatoire
+  return b.statut==='complet' || b.statut==='a_prendre_rdv' || b.statut==='rdv_en_cours' || blSansDateARdv(b);
+}
+// statut d'un BL une fois le RDV pris : une impérative passe sans validation exploitant (RDV confirmé = contact client fait)
+function blPatchApresRdv(b, patch){
+  var essai = Object.assign({}, b, patch), ok = controlerBL(essai).complet;
+  if(!ok){ patch.statut = 'incomplet'; return patch; }
+  if(essai.estImperative){ patch.statut = 'valide_pour_tournee'; patch.validationExploitant = { valide: true, par: currentIdentity(), le: new Date().toISOString(), via: 'imperative' }; }
+  else patch.statut = 'a_valider_exploitant';
+  return patch;
 }
 // BL en cours sans aucune date de livraison (ni RDV, ni souhaitée, ni impérative), pas encore sur une tournée : RDV à prendre
 function blSansDateARdv(b){
@@ -5055,34 +5083,83 @@ function rdvChoisirVue(v){
   rdvVue = v === 'pris' ? 'pris' : 'aprendre';
   Array.prototype.forEach.call(document.querySelectorAll('#tab-rdv .rdv-vue'), function(z){ z.style.display = z.getAttribute('data-rv') === rdvVue ? '' : 'none'; });
   Array.prototype.forEach.call(document.querySelectorAll('#rdvSeg .rdv-seg-btn'), function(bt){ var on = bt.getAttribute('data-rv') === rdvVue; bt.style.background = on ? '#fff' : 'transparent'; bt.style.boxShadow = on ? '0 1px 4px rgba(0,0,0,.12)' : 'none'; bt.style.color = on ? 'var(--ink)' : 'var(--ink-soft)'; });
-  if(rdvVue === 'pris') renderRdvPris(); else { renderRdvQueue(); rdvStockCharger(); }
+  if(rdvVue === 'pris') renderRdvPris(); else renderRdvQueue();
+  rdvStockCharger();   // commandes en stock, planifiées et alertes : utiles aux deux vues
 }
-// --- commandes en stock sans BL ni date (lues dans les réceptions de l'agence) ---
+// --- commandes en stock sans BL (lues dans les réceptions de l'agence) ---
 function rdvCmdLabels(d){ var P = parseInt(d.palettes,10)||0, V = parseInt(d.vrac,10)||0, l = []; for(var i=1;i<=P;i++) l.push('P'+i); for(var j=1;j<=V;j++) l.push('V'+j); if(!l.length) l.push('U1'); return l; }
 function rdvCmdEligible(rec){
   var d = (rec && rec.data) || {};
   if(d.deletedAt || !d.receivedAt || d.exitedAt) return false;
-  if(d.deliveryDate || d.dateImperative || d.planif) return false;
+  if(d.planif) return false;   // planifiée depuis la carte : bloc « Planifiées depuis la carte »
   var aff = d.itemAffectation || {}; if(Object.keys(aff).some(function(k){ return !!aff[k]; })) return false;
   return true;
+}
+// commande planifiée sur une tournée depuis la carte, RDV pas encore accepté (ou accepté, pour le calendrier « RDV pris »)
+function rdvPlanifEligible(rec){
+  var d = (rec && rec.data) || {};
+  if(d.deletedAt || !d.receivedAt || !d.planif || !d.planif.instanceId) return false;
+  var aff = d.itemAffectation || {}; if(Object.keys(aff).some(function(k){ var a = aff[k]; return a && a.type === 'bl' && (state.bons.find(function(b){ return b.numero === a.id; }) || {}).statut === 'affecte_tournee'; })) return false;
+  return true;
+}
+function rdvPlanifEtat(d){ return ((d.planif || {}).rdv || {}).etat || 'a_proposer'; }
+function rdvGroupeDates(g){   // dates de la contremarque : impérative la plus proche, souhaitée la plus proche
+  var imp = g.commandes.map(function(c){ return c.d.dateImperative || ''; }).filter(Boolean).sort()[0] || '';
+  var sou = g.commandes.map(function(c){ return c.d.deliveryDate || ''; }).filter(Boolean).sort()[0] || '';
+  return { imp: imp, sou: sou };
+}
+function rdvRetourInfo(d){   // dernière sortie revenue au dépôt (échec de livraison)
+  var h = (d.historiqueSorties || []).filter(function(x){ return x && x.retourLe; }).slice(-1)[0];
+  return h ? { de: (h.depuis && h.depuis.id) || '', le: h.retourLe, motif: h.motif || '' } : null;
 }
 async function rdvStockCharger(force){
   if(rdvStock.enCours || (rdvStock.charge && !force)) { renderRdvStock(); return; }
   var col = receptionsCol(); if(!col){ var el0 = document.getElementById('rdvStock'); if(el0) el0.innerHTML = '<div class="hint">Base indisponible.</div>'; return; }
   rdvStock.enCours = true;
   try{
-    var sn = await col.get(), parCm = {};
+    var sn = await col.get(), parCm = {}, planif = [], impCm = {};
     sn.docs.forEach(function(doc){
-      var rec = doc.data(); if(!rdvCmdEligible(rec)) return;
+      var rec = doc.data();
+      (function(d){   // alerte : contremarque à date impérative dont une commande attendue n'est pas reçue
+        if(!d || d.deletedAt || d.exitedAt) return;
+        var k = String(d.contremarqueId || d.contremarque || ('~'+(rec.id || doc.id))).trim().toLowerCase(), g = impCm[k] = impCm[k] || { imp: '', manquantes: [], contremarque: d.contremarque || '' };
+        if(d.dateImperative && (!g.imp || d.dateImperative < g.imp)) g.imp = d.dateImperative;
+        if(!d.receivedAt) g.manquantes.push(d);
+      })(rec.data);
+      if(rdvPlanifEligible(rec)){ planif.push({ id: rec.id || doc.id, d: rec.data }); return; }
+      if(!rdvCmdEligible(rec)) return;
       var d = rec.data, cmNom = String(d.contremarque || '').trim(), k = cmNom.toLowerCase() || '__sans__';
       (parCm[k] = parCm[k] || { contremarque: cmNom, commandes: [] }).commandes.push({ id: rec.id || doc.id, d: d });
     });
     rdvStock.groupes = Object.keys(parCm).map(function(k){ var g = parCm[k]; g.cm = g.contremarque ? (state.base.contremarques||[]).find(function(c){ return String(c.nom||'').trim().toLowerCase() === k; }) || null : null; return g; })
-      .sort(function(a, b){ return String(a.commandes[0].d.receivedAt||'').localeCompare(String(b.commandes[0].d.receivedAt||'')); });
+      .sort(function(a, b){
+        var da = rdvGroupeDates(a), db = rdvGroupeDates(b);
+        if(!!da.imp !== !!db.imp) return da.imp ? -1 : 1;
+        if(da.imp && db.imp && da.imp !== db.imp) return da.imp < db.imp ? -1 : 1;
+        if(!!da.sou !== !!db.sou) return da.sou ? -1 : 1;
+        if(da.sou && db.sou && da.sou !== db.sou) return da.sou < db.sou ? -1 : 1;
+        return String(a.commandes[0].d.receivedAt||'').localeCompare(String(b.commandes[0].d.receivedAt||''));
+      });
+    rdvStock.planif = planif;
+    rdvStock.alertesImp = Object.keys(impCm).map(function(k){ return impCm[k]; }).filter(function(g){ return g.imp && g.manquantes.length; });
     rdvStock.charge = true;
-  }catch(e){ console.error('RDV › commandes en stock', e); rdvStock.groupes = []; }
+  }catch(e){ console.error('RDV › commandes en stock', e); rdvStock.groupes = []; rdvStock.planif = []; }
   rdvStock.enCours = false;
-  renderRdvStock();
+  renderRdvStock(); renderRdvPlanif(); renderRdvAlerteImp();
+  if(rdvVue === 'pris') renderRdvPris();
+}
+function rdvAlerteJours(){ var r = ((state.base && state.base.alertesFlux) || {}).imperativeJours, v = Number(r); return (r !== '' && r != null && isFinite(v) && v >= 0) ? v : 7; }
+function renderRdvAlerteImp(){
+  var el = document.getElementById('rdvAlerteImp'); if(!el) return;
+  var lim = rdvAlerteJours(), auj = todayIso();
+  var l = (rdvStock.alertesImp || []).map(function(g){ var j = Math.round((new Date(g.imp+'T00:00:00') - new Date(auj+'T00:00:00')) / 86400000); return { g: g, j: j }; })
+    .filter(function(x){ return x.j <= lim; }).sort(function(a, b){ return a.j - b.j; });
+  if(!l.length){ el.style.display = 'none'; el.innerHTML = ''; return; }
+  var ouvert = !!el.querySelector('details[open]');
+  el.style.display = '';
+  el.innerHTML = '<details'+(ouvert ? ' open' : '')+'><summary style="cursor:pointer;font-weight:700;color:#c0392b;">⏰ '+l.length+' contremarque'+(l.length > 1 ? 's' : '')+' à date impérative pas encore complète'+(l.length > 1 ? 's' : '')+' (J-'+lim+')</summary>'+
+    '<div class="hint" style="margin:6px 0;">Des commandes attendues ne sont pas reçues : relance le fournisseur ou planifie la ramasse, sinon la livraison ne pourra pas être faite à sa date. Délai réglable dans Gestion Dépôt › Paramètres › Référentiels › Alertes de flux.</div>'+
+    l.map(function(x){ return '<div class="sub" style="padding:4px 0;border-top:1px solid #f0d4d4;"><strong>'+escapeHtml(x.g.contremarque || '—')+'</strong> — impérative <strong>'+escapeHtml(fmtDate(x.g.imp))+'</strong> <span style="color:#c0392b;font-weight:700;">('+(x.j < 0 ? 'dépassée de '+(-x.j)+' j' : (x.j === 0 ? 'aujourd\'hui' : 'J-'+x.j))+')</span> · non reçue'+(x.g.manquantes.length > 1 ? 's' : '')+' : '+escapeHtml(x.g.manquantes.map(function(d){ return (d.labelNumber || '?')+(d.client ? ' ('+d.client+')' : ''); }).join(', '))+'</div>'; }).join('')+'</details>';
 }
 function renderRdvStock(){
   var el = document.getElementById('rdvStock'); if(!el) return;
@@ -5094,9 +5171,14 @@ function renderRdvStock(){
   rdvMajCompteurs();
   el.innerHTML = gs.length ? gs.map(function(g, gi){
     var cm = g.cm, kg = g.commandes.reduce(function(s, c){ return s + (parseFloat(String(c.d.poids||'').replace(',', '.'))||0); }, 0), colis = g.commandes.reduce(function(s, c){ return s + (parseFloat(c.d.colis)||0) + (parseFloat(c.d.palettes)||0); }, 0);
-    var tel = cm ? [cm.tel1, cm.tel2].filter(Boolean) : [], k = 'g'+rdvStock.groupes.indexOf(g);
-    return '<div class="hist-item" data-loupe="non" data-g="'+k+'">'+
+    var tel = cm ? [cm.tel1, cm.tel2].filter(Boolean) : [], k = 'g'+rdvStock.groupes.indexOf(g), dt = rdvGroupeDates(g), auj = todayIso();
+    var retours = g.commandes.map(function(c){ var r = rdvRetourInfo(c.d); return r ? (c.d.labelNumber || '')+' (BL '+r.de+(r.motif ? ' : '+r.motif : '')+')' : ''; }).filter(Boolean);
+    var datesH = (dt.imp ? '<span style="color:#c0392b;font-weight:700;">🔴 Impérative '+escapeHtml(fmtDate(dt.imp))+(dt.imp < auj ? ' (dépassée)' : '')+'</span>' : '')+
+      (dt.sou && dt.sou !== dt.imp ? (dt.imp ? ' · ' : '')+'<span style="font-weight:600;'+(dt.sou < auj ? 'color:#c0392b;' : '')+'">Souhaitée '+escapeHtml(fmtDate(dt.sou))+(dt.sou < auj ? ' (dépassée)' : '')+'</span>' : '');
+    return '<div class="hist-item" data-loupe="non" data-g="'+k+'"'+(dt.imp ? ' style="border-left:4px solid #e8792e;"' : '')+'>'+
       '<div class="hd"><span class="nom">👤 '+escapeHtml(g.contremarque || 'Contremarque non renseignée')+'</span><span style="color:#e8792e;font-weight:700;font-size:12.5px;">📞 À prendre</span></div>'+
+      (datesH ? '<div class="sub">'+datesH+'</div>' : '')+
+      (retours.length ? '<div class="sub" style="color:#7c3aed;font-weight:600;">↩️ Revenue au dépôt après échec : '+escapeHtml(retours.join(', '))+'</div>' : '')+
       (cm ? '<div class="sub">'+escapeHtml([cm.adresse1, cm.cp, cm.ville].filter(Boolean).join(' · '))+'</div>' : '')+
       (tel.length ? '<div class="sub">📞 '+tel.map(function(n){ return '<a href="tel:'+escapeHtml(String(n).replace(/\s/g, ''))+'">'+escapeHtml(n)+'</a>'; }).join(' · ')+'</div>' : '')+
       g.commandes.map(function(c){ return '<div class="sub">📦 <strong>'+escapeHtml(c.d.labelNumber||'')+'</strong> · '+escapeHtml(c.d.client||'')+(c.d.fournisseur ? ' · '+escapeHtml(c.d.fournisseur) : '')+' · '+escapeHtml(String(c.d.poids||0))+' kg · reçue le '+escapeHtml(fmtDate(String(c.d.receivedAt||'').slice(0, 10)))+'</div>'; }).join('')+
@@ -5105,12 +5187,12 @@ function renderRdvStock(){
         (!cm ? '<div class="sub" style="color:#b45309;">Pas de fiche contremarque : le BL sera créé sans adresse, à compléter.</div>' : '')+
         '<div class="btn-row" data-loupe-garde><button class="btn primary rdvs-toggle" style="width:100%;">📅 RDV obtenu</button></div>'+
         '<div class="rdvs-form" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);">'+
-          '<div class="row2"><div class="field"><label>Date du RDV</label><input type="date" class="rdvs-date"></div><div class="field"><label>Pris par</label><input type="text" class="rdvs-par" value="'+escapeHtml(currentIdentity())+'"></div></div>'+
+          '<div class="row2"><div class="field"><label>Date du RDV'+(dt.imp ? ' <span style="color:#c0392b;">(impérative '+escapeHtml(fmtDate(dt.imp))+')</span>' : '')+'</label><input type="date" class="rdvs-date" value="'+escapeHtml((dt.imp && dt.imp >= auj) ? dt.imp : ((dt.sou && dt.sou >= auj) ? dt.sou : ''))+'"></div><div class="field"><label>Pris par</label><input type="text" class="rdvs-par" value="'+escapeHtml(currentIdentity())+'"></div></div>'+
           '<div class="row2"><div class="field"><label>Créneau début</label><input type="time" class="rdvs-debut"></div><div class="field"><label>Créneau fin</label><input type="time" class="rdvs-fin"></div></div>'+
           '<div class="field"><label>Observations</label><textarea class="rdvs-obs" style="width:100%;min-height:50px;padding:8px;border:1px solid var(--line-strong);border-radius:8px;font-family:inherit;font-size:14px;"></textarea></div>'+
           '<div class="btn-row"><button class="btn accent rdvs-save" style="width:100%;">Enregistrer le RDV et créer le BL</button></div></div>')+
     '</div>';
-  }).join('') : '<div class="empty">'+(q ? 'Aucun résultat' : 'Aucune commande en stock sans BL ni date.')+'</div>';
+  }).join('') : '<div class="empty">'+(q ? 'Aucun résultat' : 'Aucune commande en stock sans BL.')+'</div>';
 }
 document.getElementById('rdvStock').addEventListener('click', async function(ev){
   var it = ev.target.closest('.hist-item'); if(!it) return;
@@ -5118,12 +5200,94 @@ document.getElementById('rdvStock').addEventListener('click', async function(ev)
   var bt = ev.target.closest('.rdvs-save'); if(!bt) return;
   var g = rdvStock.groupes[parseInt(it.getAttribute('data-g').slice(1), 10)]; if(!g) return;
   var date = it.querySelector('.rdvs-date').value; if(!date){ banner('Indique la date du rendez-vous'); return; }
+  var dtG = rdvGroupeDates(g); if(dtG.imp && date !== dtG.imp && !confirm('Date impérative : '+fmtDate(dtG.imp)+'. Le RDV est pris le '+fmtDate(date)+'. Confirmer cette date avec le client ?')) return;
   var rdv = { date: date, creneauDebut: it.querySelector('.rdvs-debut').value, creneauFin: it.querySelector('.rdvs-fin').value, prisPar: it.querySelector('.rdvs-par').value.trim(), dateHeurePrise: new Date().toISOString(), observations: it.querySelector('.rdvs-obs').value.trim() };
   bt.disabled = true; bt.textContent = 'Création du BL…';
   var res = await rdvCreerBLStock(g, rdv);
   if(res.erreur){ bt.disabled = false; bt.textContent = 'Enregistrer le RDV et créer le BL'; banner('⚠ '+res.erreur); return; }
   banner('BL '+res.bl.numero+' créé pour '+g.contremarque+' le '+fmtDate(date)+(res.bl.statut === 'a_valider_exploitant' ? ' — à valider par l\'exploitant' : ' — encore incomplet : '+res.manque));
   rdvStock.charge = false; refreshAllBonLists(); rdvStockCharger(true);
+});
+
+// --- Commandes planifiées depuis la carte (Gestion Dépôt) : suivi du RDV client, ici comme pour le reste ---
+var RDV_PLANIF_ETATS = { a_proposer: ['RDV à proposer', '#9a6700'], propose: ['RDV proposé, en attente de réponse', '#2563eb'], accepte: ['RDV accepté', '#1e8e3e'] };
+function rdvPlanifGroupes(){
+  var g = {};
+  (rdvStock.planif || []).forEach(function(c){
+    var aff = c.d.itemAffectation || {}; if(Object.keys(aff).some(function(k){ return aff[k] && aff[k].type === 'bl'; })) return;   // déjà sur un BL : suivi par le BL
+    if(rdvPlanifEtat(c.d) === 'accepte') return;   // accepté : visible dans « RDV pris »
+    var p = c.d.planif, k = p.instanceId+'|'+String(c.d.contremarque || '').trim().toLowerCase();
+    (g[k] = g[k] || { cle: k, instanceId: p.instanceId, tourneeId: p.tourneeId || '', date: p.date || '', contremarque: String(c.d.contremarque || '').trim(), cmds: [] }).cmds.push(c);
+  });
+  return Object.keys(g).map(function(k){ var x = g[k]; x.cm = (state.base.contremarques||[]).find(function(c){ return String(c.nom||'').trim().toLowerCase() === x.contremarque.toLowerCase(); }) || null; return x; })
+    .sort(function(a, b){ return String(a.date).localeCompare(String(b.date)) || a.tourneeId.localeCompare(b.tourneeId) || a.contremarque.localeCompare(b.contremarque); });
+}
+function renderRdvPlanif(){
+  var el = document.getElementById('rdvPlanif'); if(!el) return;
+  if(!rdvStock.planif){ el.innerHTML = '<div class="hint">Chargement…</div>'; return; }
+  if(el.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  var q = (document.getElementById('rdvSearch').value || '').trim().toLowerCase(), tous = rdvPlanifGroupes();
+  rdvStock.planifGroupes = tous;
+  var l = tous.filter(function(g){ return !q || [g.contremarque, g.tourneeId].concat(g.cmds.map(function(c){ return [c.d.labelNumber, c.d.client].join(' '); })).join(' ').toLowerCase().indexOf(q) >= 0; });
+  var c0 = document.getElementById('rdvPlanifCount'); if(c0) c0.textContent = tous.length ? '('+tous.length+')' : '';
+  el.innerHTML = l.length ? l.map(function(g){
+    var et = g.cmds.some(function(c){ return rdvPlanifEtat(c.d) === 'a_proposer'; }) ? 'a_proposer' : 'propose', E = RDV_PLANIF_ETATS[et], cm = g.cm || {};
+    var tel = [cm.tel1, cm.tel2].filter(Boolean), kg = g.cmds.reduce(function(s2, c){ return s2 + (parseFloat(String(c.d.poids||'').replace(',', '.'))||0); }, 0);
+    return '<div class="hist-item" data-loupe="non" data-pk="'+escapeHtml(g.cle)+'">'+
+      '<div class="hd"><span class="nom">👤 '+escapeHtml(g.contremarque || '—')+'</span><span style="color:'+E[1]+';font-weight:700;font-size:12.5px;">'+escapeHtml(E[0])+'</span></div>'+
+      '<div class="sub" style="font-weight:600;">📍 Tournée '+escapeHtml(g.tourneeId)+' · '+escapeHtml(g.date ? fmtDateLong(g.date) : '?')+'</div>'+
+      (cm.ville ? '<div class="sub">'+escapeHtml([cm.adresse1, cm.cp, cm.ville].filter(Boolean).join(' · '))+'</div>' : '')+
+      (tel.length ? '<div class="sub">📞 '+tel.map(function(n){ return '<a href="tel:'+escapeHtml(String(n).replace(/\s/g, ''))+'">'+escapeHtml(n)+'</a>'; }).join(' · ')+'</div>' : '')+
+      g.cmds.map(function(c){ return '<div class="sub">📦 <strong>'+escapeHtml(c.d.labelNumber||'')+'</strong> · '+escapeHtml(c.d.client||'')+' · '+escapeHtml(String(c.d.poids||0))+' kg'+(c.d.dateImperative ? ' · <span style="color:#c0392b;font-weight:700;">impérative '+escapeHtml(fmtDate(c.d.dateImperative))+'</span>' : '')+'</div>'; }).join('')+
+      '<div class="sub" style="font-weight:600;">'+Math.round(kg)+' kg</div>'+
+      '<div class="btn-row" data-loupe-garde>'+(et === 'a_proposer' ? '<button class="btn ghost rdvp-act" data-a="propose">📨 RDV proposé</button>' : '')+
+        '<button class="btn primary rdvp-act" data-a="ouvrir">✅ RDV accepté</button><button class="btn ghost rdvp-act" data-a="refuse">❌ Refusé</button></div>'+
+      '<div class="rdvp-form" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);">'+
+        '<div class="row2"><div class="field"><label>Créneau début</label><input type="time" class="rdvp-debut"></div><div class="field"><label>Créneau fin</label><input type="time" class="rdvp-fin"></div></div>'+
+        '<div class="field"><label>Observations</label><textarea class="rdvp-obs" style="width:100%;min-height:50px;padding:8px;border:1px solid var(--line-strong);border-radius:8px;font-family:inherit;font-size:14px;"></textarea></div>'+
+        '<div class="btn-row"><button class="btn accent rdvp-act" data-a="accepte" style="width:100%;">Enregistrer : RDV accepté le '+escapeHtml(g.date ? fmtDate(g.date) : '')+'</button></div></div>'+
+    '</div>';
+  }).join('') : '<div class="empty">'+(q ? 'Aucun résultat' : 'Aucune commande planifiée en attente de réponse.')+'</div>';
+}
+// même écriture que Gestion Dépôt (planif.rdv + journal de la commande)
+async function rdvPlanifAction(g, action, info){
+  var col = receptionsCol(); if(!col || !fsReady()) return { erreur: 'connexion indisponible' };
+  var par = currentIdentity(), le = new Date().toISOString(), suites = [];
+  for(var i = 0; i < g.cmds.length; i++){
+    var id = g.cmds[i].id;
+    try{
+      await db.runTransaction(async function(tx){
+        var ref = col.doc(id), sn = await tx.get(ref); if(!sn.exists) return;
+        var rec = sn.data(), d = rec.data || {};
+        if(!d.planif || d.planif.instanceId !== g.instanceId) return;
+        var ev = function(k, x){ d.journal = (d.journal || []).concat([evenementJournal(k, x)]); if(d.journal.length > 400) d.journal = d.journal.slice(-400); };
+        if(action === 'propose'){ d.planif.rdv = Object.assign({}, d.planif.rdv, { etat: 'propose', proposeLe: le, proposePar: par }); ev('planif_rdv', { etat: 'propose' }); }
+        else if(action === 'accepte'){ d.planif.rdv = Object.assign({}, d.planif.rdv, { etat: 'accepte', creneauDebut: info.debut || '', creneauFin: info.fin || '', observations: info.obs || '', prisPar: par, dateHeurePrise: le }); ev('planif_rdv', { etat: 'accepte', creneau: [info.debut, info.fin].filter(Boolean).join('-') }); }
+        else {
+          ev('planif_annulee', { tournee: d.planif.tourneeId, date: d.planif.date, motif: info.motif || '' });
+          if(d.deliveryDate === d.planif.date) d.deliveryDate = '';
+          delete d.planif;
+          var aff = d.itemAffectation || {}; if(Object.keys(aff).some(function(k){ return aff[k] && aff[k].type === 'bp'; })) suites.push((d.labelNumber || id)+' est sur un bon de préparation : retire-la du bon dans Gestion Dépôt pour la laisser en stock');
+        }
+        tx.set(ref, rec);
+      });
+    }catch(e){ console.error('RDV planifié', e); return { erreur: (e && e.message) || 'enregistrement impossible' }; }
+  }
+  return { suites: suites };
+}
+document.getElementById('rdvPlanif').addEventListener('click', async function(ev){
+  var it = ev.target.closest('.hist-item'), bt = ev.target.closest('.rdvp-act'); if(!it || !bt) return;
+  var g = (rdvStock.planifGroupes || []).find(function(x){ return x.cle === it.getAttribute('data-pk'); }); if(!g) return;
+  var a = bt.getAttribute('data-a');
+  if(a === 'ouvrir'){ var f = it.querySelector('.rdvp-form'); f.style.display = f.style.display === 'block' ? 'none' : 'block'; return; }
+  var info = {};
+  if(a === 'accepte') info = { debut: it.querySelector('.rdvp-debut').value, fin: it.querySelector('.rdvp-fin').value, obs: it.querySelector('.rdvp-obs').value.trim() };
+  if(a === 'refuse'){ var m = prompt('Motif du refus (la planification est annulée, la commande reste en stock) :', ''); if(m === null) return; info.motif = m.trim(); }
+  bt.disabled = true;
+  var r = await rdvPlanifAction(g, a, info);
+  if(r.erreur){ bt.disabled = false; banner('⚠ '+r.erreur); return; }
+  banner(a === 'propose' ? 'RDV marqué « proposé » pour '+g.contremarque : a === 'accepte' ? 'RDV accepté pour '+g.contremarque+' : la commande suit le circuit (préparation puis BL), le BL entrera dans la tournée '+g.tourneeId : 'Planification annulée pour '+g.contremarque+(r.suites.length ? ' — '+r.suites.join(' · ') : ''));
+  rdvStock.charge = false; rdvStockCharger(true);
 });
 // crée le BL d'une contremarque avec toutes ses commandes en stock, au jour du RDV (verrou des articles dans une seule transaction, comme Gestion Dépôt)
 async function rdvCreerBLStock(g, rdv){
@@ -5148,20 +5312,20 @@ async function rdvCreerBLStock(g, rdv){
       });
     });
   }catch(e){ console.error('RDV › création BL', e); rdvStock.charge = false; rdvStockCharger(true); return { erreur: e.message || 'création impossible' }; }
-  var cm = g.cm || {}, crn = rdv.creneauDebut ? rdv.creneauDebut+(rdv.creneauFin ? '-'+rdv.creneauFin : '') : '';
+  var cm = g.cm || {}, crn = rdv.creneauDebut ? rdv.creneauDebut+(rdv.creneauFin ? '-'+rdv.creneauFin : '') : '', impG = rdvGroupeDates(g).imp;
   var bl = {
     numero: numero, contremarque: g.contremarque, contremarqueId: cm.id || '', commandeIds: snaps.map(function(c){ return c.id; }), commandes: snaps,
     contremarqueAdresse: { adresse1: cm.adresse1||'', adresse2: cm.adresse2||'', cp: cm.cp||'', ville: cm.ville||'', tel1: cm.tel1||'', tel2: cm.tel2||'' },
     depotCode: state.currentAgencyCode||'', depotNom: state.agencyName||'',
     poidsTotal: Math.round(snaps.reduce(function(s, c){ return s + c.poids; }, 0)*10)/10, nbColisTotal: snaps.reduce(function(s, c){ return s + c.colis; }, 0),
-    dateLivraisonPrevue: rdv.date, dateSouhaitee: rdv.date, dateImperative: '', estImperative: false, creneauSouhaite: crn,
+    dateLivraisonPrevue: rdv.date, dateSouhaitee: rdv.date, dateImperative: impG, estImperative: !!impG, creneauSouhaite: crn,
     reprise: false, montage: false, instructions: rdv.observations || '',
     contraintes: { etage: cm.etage||'', ascenseur: !!cm.ascenseur, accesDifficile: false, contactSurPlace: '', siteAPreciser: !!cm.accesAutre, typeSite: '' },
     volume: '', natureMarchandise: '', emailDestinataire: cm.mail||'',
-    rdv: rdv, validationExploitant: { valide: false, par: '', le: '' }, tourneeId: '', type: 'livraison', createdAt: le, creePar: par, origine: 'rdv_stock'
+    rdv: rdv, validationExploitant: impG ? { valide: true, par: par, le: le, via: 'imperative' } : { valide: false, par: '', le: '' }, tourneeId: '', type: 'livraison', createdAt: le, creePar: par, origine: 'rdv_stock'
   };
   var ctrl = controlerBL(bl);
-  bl.statut = ctrl.complet ? 'a_valider_exploitant' : 'incomplet';
+  bl.statut = ctrl.complet ? (impG ? 'valide_pour_tournee' : 'a_valider_exploitant') : 'incomplet';   // impérative + RDV confirmé : pas de validation exploitant
   try{ await blColRef.doc(numero).set(bl); }catch(e){ console.error('BL RDV', e); return { erreur: 'BL non enregistré ('+(e.code||'erreur')+')' }; }
   if(!state.bons.some(function(x){ return x.numero === numero; })) state.bons.push(bl);
   return { bl: bl, manque: ctrl.checks.filter(function(c){ return !c.ok; }).map(function(c){ return c.label; }).join(', ') };
@@ -5197,7 +5361,7 @@ document.getElementById('rdvEnl').addEventListener('click', async function(ev){
   banner('Enlèvement '+n+' fixé au '+fmtDate(date)); renderRdvEnl(); rdvMajCompteurs();
 });
 function rdvMajCompteurs(){
-  var nb = state.bons.filter(isInRdvQueue).length + (rdvStock.groupes ? rdvStock.groupes.filter(function(g){ return g.contremarque; }).length : 0) + rdvEnlevements().length;
+  var nb = state.bons.filter(isInRdvQueue).length + (rdvStock.groupes ? rdvStock.groupes.filter(function(g){ return g.contremarque; }).length : 0) + rdvEnlevements().length + (rdvStock.planif ? rdvPlanifGroupes().length : 0);
   var a = document.getElementById('rdvSegNbA'); if(a) a.textContent = nb ? '('+nb+')' : '';
   var tabBtn = document.querySelector('.tab-btn[data-tab="rdv"]'); if(tabBtn) tabBtn.textContent = 'Prise de RDV'+(nb ? ' ('+nb+')' : '');
   var p = document.getElementById('rdvSegNbP'), auj = todayIso(), pris = rdvPrisElements().filter(function(x){ return x.date >= auj; }).length; if(p) p.textContent = pris ? '('+pris+')' : '';
@@ -5220,6 +5384,24 @@ function rdvPrisElements(){
     var cp = String((c.sourceAdresse||{}).cp || '');
     l.push({ kind: 'enl', date: c.dateCollecte, c: c, poids: +c.poidsEstime || 0, colis: +c.colisEstime || 0, minutes: 0, secteur: cp ? 'Dépt '+cp.slice(0, 2) : 'Sans CP', creneau: c.creneauCollecte || '' });
   });
+  // commandes impératives en stock sans BL : elles ne doivent jamais rester à quai
+  (rdvStock.groupes || []).forEach(function(g){
+    var dt = rdvGroupeDates(g); if(!dt.imp || !g.contremarque) return;
+    var cm = g.cm || {}, cp = String(cm.cp || ''), kg = g.commandes.reduce(function(s2, c){ return s2 + (parseFloat(String(c.d.poids||'').replace(',', '.'))||0); }, 0);
+    l.push({ kind: 'cmd', date: dt.imp, g: g, poids: kg, colis: g.commandes.reduce(function(s2, c){ return s2 + (parseFloat(c.d.colis)||0) + (parseFloat(c.d.palettes)||0); }, 0), minutes: 0, secteur: cp ? 'Dépt '+cp.slice(0, 2) : 'Sans CP', creneau: '', etat: 'imp_sans_bl' });
+  });
+  // commandes planifiées depuis la carte (sans BL), par client et par tournée
+  var pg = {};
+  (rdvStock.planif || []).forEach(function(c){
+    var aff = c.d.itemAffectation || {}; if(Object.keys(aff).some(function(k){ return aff[k] && aff[k].type === 'bl'; })) return;   // déjà sur un BL : le BL est compté
+    var k = c.d.planif.instanceId+'|'+String(c.d.contremarque || '').trim().toLowerCase();
+    (pg[k] = pg[k] || { cmds: [], d: c.d }).cmds.push(c);
+  });
+  Object.keys(pg).forEach(function(k){
+    var x = pg[k], d = x.d, cm = (state.base.contremarques||[]).find(function(c){ return String(c.nom||'').trim().toLowerCase() === String(d.contremarque||'').trim().toLowerCase(); }) || {}, cp = String(cm.cp || ''), r = (d.planif || {}).rdv || {};
+    l.push({ kind: 'planif', date: d.planif.date, d: d, cmds: x.cmds, cm: cm, poids: x.cmds.reduce(function(s2, c){ return s2 + (parseFloat(String(c.d.poids||'').replace(',', '.'))||0); }, 0), colis: x.cmds.reduce(function(s2, c){ return s2 + (parseFloat(c.d.colis)||0) + (parseFloat(c.d.palettes)||0); }, 0),
+      minutes: 0, secteur: d.planif.tourneeId || (cp ? 'Dépt '+cp.slice(0, 2) : 'Sans CP'), creneau: r.creneauDebut ? r.creneauDebut+(r.creneauFin ? '–'+r.creneauFin : '') : '', etat: 'planif' });
+  });
   return l;
 }
 function renderRdvPris(){
@@ -5238,17 +5420,17 @@ function renderRdvPris(){
   if(retard.length) h += '<div style="padding:8px 12px;border-radius:10px;background:#fdecea;color:#c0392b;font-weight:600;margin-bottom:10px;">⚠ '+retard.length+' RDV passé(s) sans tournée : à replanifier.</div>';
   var impSansDate = state.bons.filter(function(b){ return b.estImperative && !b.dateImperative && ['livre','retourne','annule'].indexOf(b.statut) < 0 && b.type !== 'emporte'; });
   if(impSansDate.length) h += '<div style="padding:8px 12px;border-radius:10px;background:#fff1e0;color:#a35200;font-weight:600;margin-bottom:10px;">🟠 '+impSansDate.length+' livraison(s) impérative(s) sans date : '+impSansDate.slice(0, 6).map(function(b){ return 'BL '+escapeHtml(b.numero); }).join(', ')+(impSansDate.length > 6 ? '…' : '')+'</div>';
-  h += '<div style="display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--ink-soft);margin-bottom:8px;"><span>🟢 RDV confirmé</span><span>🟠 Date impérative (RDV non confirmé : non bloquant pour les tournées)</span><span>⏰ Heure impérative</span><span>⚪ Date prévue, RDV à prendre</span></div>';
+  h += '<div style="display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--ink-soft);margin-bottom:8px;"><span>🟢 RDV confirmé</span><span>🟠 Date impérative (RDV à confirmer, ou en stock sans BL)</span><span>📍 Planifiée depuis la carte</span><span>⏰ Heure impérative</span><span>⚪ Date prévue, RDV à prendre</span></div>';
   h += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;">'+jours.map(function(j){
     var L = parJour[j], kg = L.reduce(function(s, x){ return s + x.poids; }, 0), co = L.reduce(function(s, x){ return s + x.colis; }, 0), mn = L.reduce(function(s, x){ return s + x.minutes; }, 0);
-    var cap = capJour(j), nbl = L.filter(function(x){ return x.kind === 'bl'; }).length, nen = L.length - nbl, pc = Math.round(100 * mn / (cap || maxMin)), we = [0, 6].indexOf(new Date(j+'T00:00:00').getDay()) >= 0;
+    var cap = capJour(j), nbl = L.filter(function(x){ return x.kind !== 'enl'; }).length, nen = L.length - nbl, pc = Math.round(100 * mn / (cap || maxMin)), we = [0, 6].indexOf(new Date(j+'T00:00:00').getDay()) >= 0;
     var coul = pc > 85 ? '#c0392b' : pc > 60 ? '#e8792e' : '#1e8e3e', sel = rdvPris.jour === j;
-    var nimp = L.filter(function(x){ return x.kind === 'bl' && x.b.estImperative; }).length, nimpS = L.filter(function(x){ return x.etat === 'imp_sans_rdv'; }).length;
+    var nimp = L.filter(function(x){ return (x.kind === 'bl' && x.b.estImperative) || x.kind === 'cmd'; }).length, nimpS = L.filter(function(x){ return x.etat === 'imp_sans_rdv' || x.etat === 'imp_sans_bl'; }).length;
     var sect = {}; L.forEach(function(x){ sect[x.secteur] = (sect[x.secteur]||0) + 1; });
     return '<button type="button" class="rdvp-jour" data-j="'+j+'" style="text-align:left;border:'+(sel ? '2px solid var(--accent)' : '1px solid var(--line)')+';border-radius:12px;padding:10px;background:'+(we ? '#f6f6f3' : '#fff')+';cursor:pointer;font:inherit;color:inherit;">'+
       '<div style="display:flex;justify-content:space-between;align-items:baseline;"><strong style="'+(j === auj ? 'color:var(--accent);' : '')+'">'+jf(j)+(j === auj ? ' · auj.' : '')+'</strong><span style="font-size:20px;font-weight:900;color:'+(L.length ? 'var(--ink)' : '#bbb')+';">'+L.length+'</span></div>'+
       '<div style="font-size:11.5px;color:var(--ink-soft);">'+nbl+' livraison(s)'+(nen ? ' · '+nen+' enlèvement(s)' : '')+'</div>'+
-      (nimp ? '<div style="font-size:11.5px;color:#d9730d;font-weight:700;">🟠 '+nimp+' impérative(s)'+(nimpS ? ' · '+nimpS+' sans RDV' : '')+'</div>' : '')+
+      (nimp ? '<div style="font-size:11.5px;color:#d9730d;font-weight:700;">🟠 '+nimp+' impérative(s)'+(nimpS ? ' · '+nimpS+' sans RDV ou BL' : '')+'</div>' : '')+
       '<div style="height:7px;border-radius:4px;background:#eee;margin:7px 0 5px;overflow:hidden;"><div style="height:100%;width:'+Math.min(100, pc)+'%;background:'+coul+';"></div></div>'+
       '<div style="font-size:12px;">'+Math.round(kg)+' kg · '+co+' colis</div><div style="font-size:12px;">⏱ '+(mn ? fmtMinutes(mn) : '—')+(cap ? ' <span style="color:var(--ink-soft);">/ '+fmtMinutes(cap)+' · '+pc+' %</span>' : '')+'</div>'+
       (Object.keys(sect).length ? '<div style="font-size:11px;color:var(--ink-soft);margin-top:4px;">'+Object.keys(sect).sort(function(a, b){ return sect[b] - sect[a]; }).slice(0, 3).map(function(k){ return escapeHtml(k)+' '+sect[k]; }).join(' · ')+'</div>' : '')+
@@ -5264,6 +5446,11 @@ function renderRdvPris(){
         var S = sect[k], kg = S.reduce(function(s, x){ return s + x.poids; }, 0), mn = S.reduce(function(s, x){ return s + x.minutes; }, 0);
         return '<div style="border:1px solid var(--line);border-radius:12px;margin-bottom:8px;overflow:hidden;"><div style="background:#f4f6f4;padding:7px 12px;font-weight:700;font-size:13.5px;">🗺️ '+escapeHtml(k)+' <span style="font-weight:400;color:var(--ink-soft);">· '+S.length+' RDV · '+Math.round(kg)+' kg · ⏱ '+(mn ? fmtMinutes(mn) : '—')+'</span></div>'+
           S.map(function(x){
+            if(x.kind === 'cmd' || x.kind === 'planif'){
+              var cmds = x.kind === 'cmd' ? x.g.commandes : x.cmds, cmN = x.kind === 'cmd' ? x.g.contremarque : (x.d.contremarque || ''), cmA = x.kind === 'cmd' ? (x.g.cm || {}) : x.cm;
+              return '<div style="padding:8px 12px;border-top:1px solid var(--line);font-size:13.5px;border-left:4px solid '+rdvEtatCouleur(x.etat)+';'+(x.kind === 'cmd' ? 'background:#fff8ef;' : '')+'">'+rdvEtatBadge(x)+' 🕒 <strong>'+escapeHtml(x.creneau || '—')+'</strong> · <strong>'+escapeHtml(cmN || '—')+'</strong> · '+escapeHtml([cmA.adresse1, cmA.cp, cmA.ville].filter(Boolean).join(' '))+
+                '<div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">'+escapeHtml(cmds.map(function(c){ return c.d.labelNumber || ''; }).join(', '))+' · '+Math.round(x.poids)+' kg · '+x.colis+' colis · '+(x.kind === 'cmd' ? 'RDV à prendre dans « Commandes en stock sans BL »' : 'tournée '+escapeHtml(x.d.planif.tourneeId || ''))+'</div></div>';
+            }
             if(x.kind === 'enl'){ var c = x.c, sa = c.sourceAdresse || {}; return '<div style="padding:8px 12px;border-top:1px solid var(--line);font-size:13.5px;">🏗️ <strong>'+escapeHtml(x.creneau || '—')+'</strong> · Enlèvement '+escapeHtml(c.numero)+' chez <strong>'+escapeHtml(c.sourceNom||'')+'</strong> · '+escapeHtml([sa.cp, sa.ville].filter(Boolean).join(' '))+' · '+x.poids+' kg</div>'; }
             var b = x.b, a = b.contremarqueAdresse || {}, st = BL_STATUTS[b.statut] || {}, inst = b.affectation && b.affectation.instanceId ? (state.instances||[]).find(function(i){ return i.id === b.affectation.instanceId; }) : null;
             return '<div style="padding:8px 12px;border-top:1px solid var(--line);font-size:13.5px;border-left:4px solid '+rdvEtatCouleur(x.etat)+';'+(b.estImperative ? 'background:#fff8ef;' : '')+'">'+rdvEtatBadge(x)+' 🕒 <strong>'+escapeHtml(x.creneau || '—')+'</strong> · BL '+escapeHtml(b.numero)+' · <strong>'+escapeHtml(b.contremarque||'')+'</strong> · '+escapeHtml([a.adresse1, a.cp, a.ville].filter(Boolean).join(' '))+
@@ -5277,11 +5464,13 @@ function renderRdvPris(){
   if(rdvPanier.jour && rdvPanier.jour !== jSel) rdvPanierFermer();
   rdvMajCompteurs();
 }
-function rdvEtatCouleur(e){ return e === 'imp_sans_rdv' || e === 'imp_rdv' ? '#e8792e' : e === 'rdv' ? '#1e8e3e' : '#c9c9c2'; }
+function rdvEtatCouleur(e){ return e === 'imp_sans_rdv' || e === 'imp_rdv' || e === 'imp_sans_bl' ? '#e8792e' : e === 'rdv' ? '#1e8e3e' : e === 'planif' ? '#2563eb' : '#c9c9c2'; }
 function rdvEtatBadge(x){
   var b = x.b, h = '';
-  if(x.etat === 'imp_sans_rdv') h = '<span style="color:#d9730d;font-weight:700;" title="La date impérative suffit pour mettre le BL en tournée">🟠 Impérative · RDV non confirmé</span>';
-  else if(x.etat === 'imp_rdv') h = '<span style="color:#d9730d;font-weight:700;">🟠 Impérative'+(b.rdv && b.rdv.date ? ' · RDV confirmé' : '')+'</span>';
+  if(x.etat === 'imp_sans_rdv') h = '<span style="color:#d9730d;font-weight:700;" title="RDV à confirmer avec le client avant la tournée">🟠 Impérative · RDV à confirmer</span>';
+  else if(x.etat === 'imp_sans_bl') h = '<span style="color:#d9730d;font-weight:700;" title="Marchandise en stock, BL créé au RDV">🟠 Impérative · en stock, sans BL</span>';
+  else if(x.etat === 'planif') h = '<span style="color:#2563eb;font-weight:700;">📍 Planifiée (carte) · '+escapeHtml(({ a_proposer: 'RDV à proposer', propose: 'RDV proposé', accepte: 'RDV accepté' })[rdvPlanifEtat(x.d)] || '')+'</span>';
+  else if(x.etat === 'imp_rdv') h = '<span style="color:#d9730d;font-weight:700;">🟠 Impérative'+(b && b.rdv && b.rdv.date ? ' · RDV confirmé' : '')+'</span>';
   else if(x.etat === 'rdv') h = '<span style="color:#1e8e3e;font-weight:700;">🟢 RDV confirmé</span>';
   else h = '<span style="color:#888;font-weight:700;">⚪ RDV à prendre</span>';
   return h;
@@ -5408,7 +5597,7 @@ async function rdvPanierDonner(numero, deb, fin){
   var rdv = Object.assign({}, b.rdv || {}, { date: j, creneauDebut: deb, creneauFin: fin, prisPar: (b.rdv && b.rdv.prisPar) || currentIdentity(), dateHeurePrise: new Date().toISOString(), source: 'panier' });
   var patch = { rdv: rdv };
   if(!b.estImperative){ patch.dateLivraisonPrevue = j; if(!b.dateSouhaitee) patch.dateSouhaitee = j; }
-  if(['a_prendre_rdv', 'rdv_en_cours', 'incomplet', 'complet'].indexOf(b.statut) >= 0) patch.statut = controlerBL(Object.assign({}, b, patch)).complet ? 'a_valider_exploitant' : 'incomplet';
+  if(['a_prendre_rdv', 'rdv_en_cours', 'incomplet', 'complet'].indexOf(b.statut) >= 0) blPatchApresRdv(b, patch);
   await saveBonPatch(numero, patch);
   return true;
 }
@@ -5524,7 +5713,7 @@ function renderRdvQueue(openNumero){
   // ----- file "Prise de RDV" -----
   var all = state.bons.filter(isInRdvQueue);
   document.getElementById('rdvQueueCount').textContent = all.length ? '('+all.length+')' : '';
-  try{ renderRdvStock(); renderRdvEnl(); if(rdvVue === 'pris') renderRdvPris(); rdvMajCompteurs(); }catch(e){ console.error('RDV', e); }
+  try{ renderRdvStock(); renderRdvPlanif(); renderRdvEnl(); if(rdvVue === 'pris') renderRdvPris(); rdvMajCompteurs(); }catch(e){ console.error('RDV', e); }
   var items = sortBonsForExploitation(all.filter(function(b){ return !q || bonMatchesQuery(b, q); }));
   var el = document.getElementById('rdvQueue');
   if(!items.length){
@@ -5583,8 +5772,8 @@ function renderRdvQueue(openNumero){
         };
         var bR = state.bons.find(function(x){ return x.numero === n; }) || {}, patchR = { rdv: rdv };
         if(!bR.dateSouhaitee && !bR.dateImperative){ patchR.dateSouhaitee = date; patchR.dateLivraisonPrevue = date; }
-        var essai = Object.assign({}, bR, patchR), ctrlR = controlerBL(essai);
-        patchR.statut = ctrlR.complet ? 'a_valider_exploitant' : 'incomplet';
+        var ctrlR = controlerBL(Object.assign({}, bR, patchR));
+        blPatchApresRdv(bR, patchR);
         await saveBonPatch(n, patchR);
         // livraison directe : l'enlèvement se fait le jour de la livraison s'il n'a pas de date
         if(bR.origineCollecte){ var colR = (state.collectes||[]).find(function(c){ return c.numero === bR.origineCollecte; });
@@ -5701,7 +5890,7 @@ function eligibiliteBL(b){
   var manques = ctrl.checks.filter(function(k){ return !k.ok; }).map(function(k){ return LIBELLES_MANQUE[k.key] || k.label; });
   if(b.estImperative && !b.dateImperative) manques.push('Date impérative non renseignée');
   if(manques.length) return stop('incomplet', ['BL incomplet'].concat(manques), 'Compléter le BL depuis sa fiche');
-  if(!b.estImperative && !(b.rdv && b.rdv.date)) return stop('rdv', ['RDV non réalisé'+(b.statut==='rdv_en_cours' ? ' (contact client en cours)' : ' (à prendre)')], 'Onglet Prise de RDV');
+  if(!(b.rdv && b.rdv.date)) return stop('rdv', ['RDV non réalisé'+(b.statut==='rdv_en_cours' ? ' (contact client en cours)' : ' (à prendre)')], 'Onglet Prise de RDV');
   if(!r.niveaux.valide) return stop('validation', [b.statut==='a_valider_exploitant' ? 'En attente de validation exploitant' : 'Non validé par l\'exploitant'], 'Valider dans l\'onglet Prise de RDV');
   if(!an.compatibles.length){
     var reasons = ['Aucune tournée compatible — '+an.diagnostic];
@@ -6125,6 +6314,26 @@ async function construireTournee(bons, t, date, opts){
 }
 
 // retire un BL de sa tournée (tant qu'elle n'est pas validée) : il redevient « disponible pour tournée »
+// report demandé par le client : nouvelle date et motif obligatoires, retrait de la tournée, RDV à la nouvelle date, trace pour la facturation du stockage
+async function blReporterClient(num, nd, motif){
+  var b = state.bons.find(function(x){ return x.numero === num; }); if(!b) return false;
+  if(!nd){ banner('Indique la nouvelle date convenue avec le client'); return false; }
+  if(!motif){ banner('Indique le motif du report'); return false; }
+  if(nd < todayIso()){ banner('La nouvelle date est déjà passée'); return false; }
+  if(b.statut === 'affecte_tournee'){ var ok = await retirerBLDeTournee(num, 'Report demandé par le client : '+motif); if(ok === false) return false; b = state.bons.find(function(x){ return x.numero === num; }) || b; }
+  var par = currentIdentity(), le = new Date().toISOString(), de = bonDateLivraison(b) || '';
+  var patch = {
+    reportsClient: (b.reportsClient || []).concat([{ le: le, par: par, motif: motif, de: de, a: nd, imperative: !!b.estImperative }]),
+    rdv: { date: nd, creneauDebut: '', creneauFin: '', prisPar: par, dateHeurePrise: le, observations: 'Report demandé par le client : '+motif },
+    dateSouhaitee: nd, dateLivraisonPrevue: nd,
+    historiqueDates: (b.historiqueDates || []).concat([{ de: de, a: nd, par: par, le: le, motif: 'Report demandé par le client : '+motif, imperative: !!b.estImperative }])
+  };
+  if(b.estImperative) patch.dateImperative = nd;
+  if(['livre', 'retourne', 'annule'].indexOf(b.statut) < 0) blPatchApresRdv(b, patch);
+  await saveBonPatch(num, patch);
+  banner('BL '+num+' reporté au '+fmtDate(nd)+' à la demande du client');
+  return true;
+}
 async function retirerBLDeTournee(numero, motif, opts){
   opts = opts || {};
   var b = state.bons.find(function(x){ return x.numero===numero; });
@@ -6326,7 +6535,7 @@ function controleTournee(inst){
     var manques = ctrl.checks.filter(function(k){ return !k.ok; }).map(function(k){ return LIBELLES_MANQUE[k.key] || k.label; });
     if(manques.length) an.push({ texte: 'BL incomplet : '+manques.join(', '), derogeable: false });
     if(b.disponibleLe && inst.date && inst.date < b.disponibleLe) an.push({ texte: 'Marchandise disponible seulement à partir du '+fmtDate(b.disponibleLe)+' : enlèvement impossible à la date de la tournée', derogeable: false });
-    if(!b.estImperative && !(b.rdv && b.rdv.date)) an.push({ texte: 'RDV non réalisé', derogeable: false });
+    if(!(b.rdv && b.rdv.date)) an.push({ texte: 'RDV non réalisé', derogeable: false });
     if(!(b.validationExploitant && b.validationExploitant.valide)) an.push({ texte: 'BL non validé par l\'exploitant', derogeable: false });
     if(b.estImperative && b.dateImperative){
       if(b.dateImperative !== inst.date){
@@ -7753,7 +7962,8 @@ async function loadBaseForCollecte(){
       state.base.itineraires = d.itineraires || {};
       state.base.seuilRetardDemarrage = (d.demarrageTournee && typeof d.demarrageTournee.seuilRetardMin === 'number') ? d.demarrageTournee.seuilRetardMin : 0;   // Gestion Dépôt › Paramètres › Tournées de livraisons
       state.base.tempsLivraison = d.tempsLivraison || null;             // temps de livraison (min / 100 kg, par étage)
-      state.base.prestationTypes = d.prestationTypes || null;           // types de prestation (LV1, LV2, LV3, LIM…)                     // modes d'itinéraire par usage (Paramètres › Modes d'itinéraire)             // types de dérogation en tournée (bloc 3)
+      state.base.prestationTypes = d.prestationTypes || null;
+      state.base.alertesFlux = d.alertesFlux || null;                   // Gestion Dépôt › Paramètres › Alertes de flux           // types de prestation (LV1, LV2, LV3, LIM…)                     // modes d'itinéraire par usage (Paramètres › Modes d'itinéraire)             // types de dérogation en tournée (bloc 3)
     }
   }catch(e){ console.error('Firestore loadBaseForCollecte error', e); }
 }
