@@ -689,7 +689,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0124';
+var APP_VERSION = '2026.0125';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -1889,6 +1889,13 @@ function factCuisineCalcul(b){
 }
 function factTarifAuto(b){
   var t = b.tarifLapeyre;
+  var prModeT = prestaAdresseMode(prestaTrouver(state.base.prestationTypes, prestaEffective(b)));
+  if(!t && b.type !== 'emporte' && (prModeT === 'client' || prModeT === 'depot')){   // dépôt au magasin / emporté dépôt : grille « Réception pour SAV / expo » du client, tranche de poids
+    var clS = factClientDuBL(b), recS = factReceptionIso(b), joursS = recS ? empJoursEntre(recS, factSortieIso(b)) : null;
+    var xs = empCalculColonne(state.base.tarifEmporte, clS ? clS.code : '', +b.poidsTotal || 0, joursS, prModeT === 'client' ? 'magasin' : 'depot');
+    if(!xs.ok) return { source: 'Grille SAV / expo ('+(prModeT === 'client' ? 'dépôt au magasin' : 'emporté dépôt')+')', montant: null, aCompleter: true, raison: xs.raison };
+    return { source: xs.libelle+(joursS === null ? ' (date de réception inconnue : stockage non compté)' : ''), montant: xs.montant, aCompleter: false };
+  }
   if(!t && factFamille(b)){   // commande de nature « Cuisine » ou « Salle de bain » : grille du client (Tarifs › Grilles par nature)
     var xc = factCuisineCalcul(b), rec = factReceptionIso(b);
     if(!xc.ok) return { source: 'Grille '+cuiFam(factFamille(b)).nom.toLowerCase(), montant: null, aCompleter: true, raison: xc.raison, cuisine: true };
@@ -1942,6 +1949,25 @@ function empCalcul(g, clientCode, poids, joursStockage){
     libelle:'Grille emporté '+tr+(sem > 0 ? ' + stockage '+sem+' sem.' : '') };
 }
 // ==== fin du bloc partagé « tarif emporté » ====
+// grille « Réception pour SAV / expo » : colonne Dépôt (emporté dépôt) ou Magasin (dépôt au magasin, ≤ 10 km), + stockage au-delà de la franchise
+function empCalculColonne(g, clientCode, poids, joursStockage, col){
+  if(!g || !g.tranches) return { ok:false, raison:'grille SAV / expo non enregistrée (Tarifs › Grille emporté)' };
+  var c = clientCode && g.clients && g.clients[clientCode];
+  if(!c) return { ok:false, raison:'pas de grille SAV / expo pour ce client (Tarifs › Grille emporté)' };
+  poids = +poids || 0;
+  if(!(poids > 0)) return { ok:false, raison:'poids du BL à 0 kg' };
+  var i = empTrancheIndex(g, poids);
+  if(i < 0) return { ok:false, raison:'poids '+poids+' kg au-delà de la grille (sur devis)' };
+  var tr = g.tranches[i].de+'–'+(empNum(g.tranches[i].a) === null ? '…' : g.tranches[i].a)+' kg', lib = col === 'magasin' ? 'Dépôt au magasin' : 'Emporté dépôt';
+  var base = empNum((c[col] || [])[i]);
+  if(base === null) return { ok:false, raison:'prix « '+lib+' » manquant pour la tranche '+tr };
+  var fr = empNum(g.franchiseJours); if(fr === null) fr = 7;
+  var sem = (joursStockage !== null && joursStockage !== undefined && joursStockage > fr) ? Math.ceil((joursStockage - fr) / 7 - 1e-9) : 0;
+  var su = empNum((c.stockage || [])[i]);
+  if(sem > 0 && su === null) return { ok:false, raison:'prix Stockage manquant pour la tranche '+tr };
+  var st = sem > 0 ? empR2(sem * su) : 0;
+  return { ok:true, base:base, tranche:tr, semaines:sem, stockage:st, montant:empR2(base + st), libelle:'Grille SAV / expo · '+lib+' '+tr+(sem > 0 ? ' + stockage '+sem+' sem.' : '') };
+}
 // ==== BLOC PARTAGÉ « grille cuisine » — identique dans tarifs.html, livraisons.html et index.html ====
 // Réception + livraison ou emporté de CUISINE (électroménager compris), de SALLE DE BAIN, de DRESSING ou d'ÉLECTROMÉNAGER (à la pièce). Tranches et zones A/B/C
 // identiques pour tous les clients d'une même famille, prix propres à chaque client. Au-delà de la dernière tranche,
