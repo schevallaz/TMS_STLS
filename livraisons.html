@@ -695,7 +695,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0130';
+var APP_VERSION = '2026.0131';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -1674,6 +1674,7 @@ function renderBLActions(numero){
   } else if(b.statut==='livre'){
     html += '<div class="hint" style="font-weight:600;color:#7a7a72;">📦 BL livré</div>';
     var lvR = b.livraison || {};
+    if(lvR.mode === 'retour_quai_client') html += '<div class="hint" style="color:'+(lvR.responsabilite === 'stls' ? '#c0392b' : '#9a6700')+';font-weight:600;">↩️ '+escapeHtml(lvR.libelle || 'Livraison directe ramenée au quai du client')+(lvR.motifEchec ? ' — '+escapeHtml(lvR.motifEchec) : '')+'</div>';
     if(lvR.mode === 'retrait') html += '<div class="hint">🤝 Remis au comptoir le '+escapeHtml(fmtDate(String(lvR.le || '').slice(0, 10)))+' à <strong>'+escapeHtml(lvR.recepteur || '')+'</strong>'+(lvR.par ? ' (par '+escapeHtml(lvR.par)+')' : '')+(lvR.reserves ? ' — réserves : '+escapeHtml(lvR.reserves) : '')+'</div>'+
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">'+(lvR.photo ? '<img src="'+lvR.photo+'" alt="Marchandise remise" style="max-width:180px;max-height:140px;border-radius:8px;border:1px solid var(--line);">' : '')+(lvR.signature ? '<img src="'+lvR.signature+'" alt="Signature" style="max-width:220px;max-height:100px;border-radius:8px;border:1px solid var(--line);background:#fff;">' : '')+'</div>';
   } else {
@@ -2714,7 +2715,8 @@ function suiviCarteHtml(inst, phase){
       if(phase === 'retour'){
         if(r && r.etat === 'echec'){
           var ch = suivi.choixEchec[b.numero] || 'depot';
-          dec = '<select data-suivi-echec="'+escapeHtml(b.numero)+'" style="padding:5px;border:1px solid var(--line-strong);border-radius:7px;font-size:12.5px;background:#fff;"><option value="depot"'+(ch === 'depot' ? ' selected' : '')+'>Retour au dépôt</option><option value="replanifier"'+(ch === 'replanifier' ? ' selected' : '')+'>À replanifier</option></select>';
+          dec = '<select data-suivi-echec="'+escapeHtml(b.numero)+'" style="padding:5px;border:1px solid var(--line-strong);border-radius:7px;font-size:12.5px;background:#fff;"><option value="depot"'+(ch === 'depot' ? ' selected' : '')+'>Retour au dépôt</option><option value="replanifier"'+(ch === 'replanifier' ? ' selected' : '')+'>À replanifier</option>'+
+            ((b.origineCollecte || b.type === 'collecte') ? '<option value="quai_stls"'+(ch === 'quai_stls' ? ' selected' : '')+'>Ramenée au quai du client · faute STLS (en service)</option><option value="quai_client"'+(ch === 'quai_client' ? ' selected' : '')+'>Ramenée au quai du client · erreur contremarque (facturée)</option>' : '')+'</select>';
         } else dec = r && r.manuel ? '—' : 'Livré';
       }
       return '<tr><td><b>'+escapeHtml(b.numero)+'</b></td><td>'+escapeHtml(b.contremarque||'—')+'</td><td>'+etat+(det ? '<br><small>'+det+'</small>' : '')+'</td>'+(phase === 'retour' ? '<td>'+dec+'</td>' : '')+
@@ -3053,7 +3055,16 @@ async function suiviValiderRetour(instId){
         historiqueAffectations: (b.historiqueAffectations||[]).concat([{ action: 'livraison', instanceId: inst.id, par: par, le: now, source: 'retour_tournee' }]) });
     } else if(r.etat === 'echec'){
       var motif = 'Échec de livraison'+(r.ev && r.ev.motif ? ' : '+r.ev.motif+(r.ev.commentaire ? ' ('+r.ev.commentaire+')' : '') : '');
-      if((suivi.choixEchec[b.numero] || 'depot') === 'depot'){
+      var chE = suivi.choixEchec[b.numero] || 'depot';
+      if(chE === 'quai_stls' || chE === 'quai_client'){   // livraison directe ramenée au quai du client : BL clos, en service (faute STLS) ou facturé (erreur de la contremarque)
+        var stlsF = chE === 'quai_stls', libQ = 'Livraison directe ramenée au quai du client — '+(stlsF ? 'faute STLS : en service, non facturée' : 'erreur de la contremarque : facturée au client');
+        var factQ = Object.assign({}, b.facturation || {});
+        if(stlsF){ factQ.mode = 'en_service'; factQ.motif = motif+' (faute STLS, marchandise ramenée au quai du client)'; }
+        else factQ.motif = (factQ.motif ? factQ.motif+' — ' : '')+'Facturé : '+motif+' (erreur de la contremarque, marchandise ramenée au quai du client)';
+        await saveBonPatch(b.numero, { statut: 'livre', facturation: factQ,
+          livraison: { le: (r.ev && r.ev.dateHeureAppareil) || now, par: (inst.livreur||{}).nom || 'Chauffeur', source: 'livreur', validePar: par, valideLe: now, instanceId: inst.id, mode: 'retour_quai_client', responsabilite: stlsF ? 'stls' : 'contremarque', motifEchec: motif, libelle: libQ },
+          historiqueAffectations: (b.historiqueAffectations||[]).concat([{ action: 'retour_quai_client', instanceId: inst.id, par: par, le: now, responsabilite: stlsF ? 'stls' : 'contremarque', motif: motif }]) });
+      } else if(chE === 'depot'){
         var ok = await retourBLAuDepot(b.numero, motif);
         if(!ok){ banner('Retour au dépôt du BL '+b.numero+' non effectué : validation interrompue'); renderSuiviTournees(); return; }
       } else {
