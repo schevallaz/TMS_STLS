@@ -55,6 +55,8 @@ Publie la dernière version des règles (`regles-firestore-v35.txt` ou plus réc
 
 ## Envoi automatique des POD par e-mail
 
+Les emportés remis au comptoir dans STLS LOG (nom, photo, signature) reçoivent aussi leur POD, avec le même réglage client : « Preuve de remise », trace `stls_pod_envois/retrait_<agence>_<BL>`.
+
 Depuis la version avec `src/pod.js`, l'agent envoie aussi la **preuve de livraison (POD)** par e-mail, quelques minutes après chaque livraison validée dans STLS DRIVE, aux clients pour qui l'option est cochée dans le TMS (Base › Fiche client › 📧 Envoi automatique du POD : type de POD et adresses e-mail).
 
 | Type de POD (fiche client) | Contenu de l'e-mail |

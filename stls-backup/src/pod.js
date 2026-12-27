@@ -8,6 +8,7 @@
 //   validation (une livraison rouverte puis revalidée renvoie un POD corrigé). Attente de 3 minutes après la validation pour
 //   laisser arriver les signatures, jusqu'à 30 minutes si une signature n'est pas encore envoyée par le téléphone.
 // - Trace de chaque envoi : stls_pod_envois/<jeton>_<BL>_<validation> (lu par le TMS). Lien des photos : stls_pod/<id aléatoire>.
+// - Emportés remis au comptoir (STLS LOG) : BL avec retraitRemisLe → même envoi, trace stls_pod_envois/retrait_<agence>_<BL>.
 const crypto = require('crypto');
 const O = require('./outils');
 
@@ -16,7 +17,7 @@ const PHOTOS = [['photo_enlevement', "Photos à l'enlèvement"], ['photo_livrais
 const LIB = { arrivee_client: 'Arrivée chez le client', photo_livraison: 'Photo de la marchandise livrée', signature_client: 'Signature du client',
   signature_livreur: 'Signature du livreur', reserves: 'Réserves', photo_reserve: 'Photo de la réserve', livraison_validee: 'Livraison validée',
   cr_encaisse: 'Contre-remboursement encaissé', depart_vers_client: 'Départ du chauffeur vers le client', client_prevenu: "Client prévenu de l'arrivée du chauffeur",
-  enlevement_effectue: 'Enlèvement effectué', photo_enlevement: "Photo à l'enlèvement", modification_livraison: 'Livraison rouverte pour modification' };
+  enlevement_effectue: 'Enlèvement effectué', remise_comptoir: 'Remise au comptoir (emporté)', photo_enlevement: "Photo à l'enlèvement", modification_livraison: 'Livraison rouverte pour modification' };
 const CR_MODES = { cheque: 'chèque(s)', especes: 'espèces', cb: 'carte bancaire', virement: 'virement' };
 
 function dateFr(iso){ const d = new Date(iso); if(isNaN(d.getTime())) return ''; return O.pad(d.getDate()) + '/' + O.pad(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + O.pad(d.getHours()) + ':' + O.pad(d.getMinutes()); }
@@ -29,7 +30,7 @@ function nettoyer(t){ return String(t == null ? '' : t).replace(/[\u2018\u2019]/
 // ---------- PDF (même présentation que le POD du TMS) ----------
 async function pdfPod(ctx){
   const { jsPDF } = require('jspdf');
-  const { b, evs, siege, type, lien, store } = ctx;
+  const { b, evs, siege, type, lien, store } = ctx, retrait = !!ctx.retrait;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' }), mx = 15, W = 210, cw = W - 2 * mx;
   let y = 20;
   const T = (s, x, yy, o) => doc.text(nettoyer(s), x, yy, o);
@@ -46,13 +47,13 @@ async function pdfPod(ctx){
   }
   const piedY = pied.length ? 291 - (pied.length - 1) * 3.4 - 5 : 292, bas = piedY - 3;
   const place = h => { if(y + h > bas){ doc.addPage(); y = 20; } };
-  const image = async p => { const buf = await store.download(p); return 'data:image/' + (/\.png$/i.test(p) ? 'png' : 'jpeg') + ';base64,' + buf.toString('base64'); };
-  const fmt = p => /\.png$/i.test(p) ? 'PNG' : 'JPEG';
+  const image = async p => { if(/^data:image\//.test(p)) return p; const buf = await store.download(p); return 'data:image/' + (/\.png$/i.test(p) ? 'png' : 'jpeg') + ';base64,' + buf.toString('base64'); };   // remise au comptoir : images déjà dans le BL
+  const fmt = p => /\.png$/i.test(p) || /^data:image\/png/.test(p) ? 'PNG' : 'JPEG';
   const val = dernier(evs, 'livraison_validee'), adr = b.contremarqueAdresse || {};
 
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(16); T('PREUVE DE LIVRAISON', mx, y);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(16); T(retrait ? 'PREUVE DE REMISE' : 'PREUVE DE LIVRAISON', mx, y);
   doc.setFontSize(12); T('BL ' + b.numero, W - mx, y, { align: 'right' }); y += 6;
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(30, 142, 87); T('LIVRAISON VALIDÉE', mx, y); doc.setTextColor(0, 0, 0); y += 4;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(30, 142, 87); T(retrait ? 'EMPORTÉ : REMIS AU COMPTOIR DU DÉPÔT' : 'LIVRAISON VALIDÉE', mx, y); doc.setTextColor(0, 0, 0); y += 4;
   doc.setLineWidth(0.3); doc.line(mx, y, W - mx, y); y += 8;
   doc.setFont('helvetica', 'bold'); doc.setFontSize(11); T('Destinataire', mx, y); y += 6;
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
@@ -65,9 +66,9 @@ async function pdfPod(ctx){
   if(refs.length) y = wrap('Réf. : ' + refs.join(', '), mx, y, cw, 5);
   y += 4;
   if(val){
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(11); T('Livraison validée', mx, y); y += 6;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(11); T(retrait ? 'Remise au comptoir' : 'Livraison validée', mx, y); y += 6;
     doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
-    y = wrap('Le ' + dateFr(val.dateHeureAppareil), mx, y, cw, 5); y = wrap(gps(val), mx, y, cw, 5); y += 4;
+    y = wrap('Le ' + dateFr(val.dateHeureAppareil) + (retrait && val.recepteur ? ' à ' + val.recepteur : '') + (retrait && val.par ? ' (remis par ' + val.par + ')' : ''), mx, y, cw, 5); if(!retrait) y = wrap(gps(val), mx, y, cw, 5); y += 4;
   }
   // signatures
   const sc = dernier(evs, 'signature_client'), sl = dernier(evs, 'signature_livreur');
@@ -81,7 +82,7 @@ async function pdfPod(ctx){
         doc.setFontSize(8); T(dateFr(ev.dateHeureAppareil) + (ev.signataire ? ' - ' + ev.signataire : ''), x, yT + 41);
       } else { doc.setFontSize(8); T('Non recueillie', x + 4, yT + 20); }
     };
-    await pose(sc, mx, 'Client' + (sc && sc.signataire ? ' - ' + sc.signataire : '')); await pose(sl, mx + colW + 8, 'Livreur');
+    await pose(sc, mx, (retrait ? 'Personne qui retire' : 'Client') + (sc && sc.signataire ? ' - ' + sc.signataire : '')); if(!retrait) await pose(sl, mx + colW + 8, 'Livreur');
     y = yT + 49;
   }
   const res = dernier(evs, 'reserves');
@@ -116,7 +117,7 @@ async function pdfPod(ctx){
   // historique
   place(15); doc.setFont('helvetica', 'bold'); doc.setFontSize(11); T('Historique', mx, y); y += 6;
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
-  evs.filter(e => e.bl === b.numero).forEach(e => { place(5); y = wrap(dateFr(e.dateHeureAppareil) + ' - ' + (LIB[e.type] || e.type) + (gps(e, true) ? ' - ' + gps(e, true) : ''), mx, y, cw, 4.2); });
+  evs.filter(e => e.bl === b.numero && !(retrait && e.type !== 'remise_comptoir')).forEach(e => { place(5); y = wrap(dateFr(e.dateHeureAppareil) + ' - ' + (LIB[e.type] || e.type) + (gps(e, true) ? ' - ' + gps(e, true) : ''), mx, y, cw, 4.2); });
   if(pied.length){
     for(let p = 1; p <= doc.getNumberOfPages(); p++){
       doc.setPage(p); doc.setDrawColor(150, 150, 150); doc.setLineWidth(0.2); doc.line(mx, piedY, W - mx, piedY);
@@ -150,18 +151,18 @@ function creerEnvoiPod(store, opts){
   }
   async function globalDoc(){ const c = cacheAgence.__global; if(c && Date.now() - c.t < 30 * 60000) return c.v; const v = await store.getDoc('stls_depot/global') || {}; cacheAgence.__global = { t: Date.now(), v }; return v; }
 
-  async function traiter(lien, token, val, maintenant){
-    const numero = val.bl, cle = token + '_' + numero + '_' + String(val.id || val.dateHeureAppareil || '').replace(/[^\w-]/g, '').slice(0, 60);
+  async function traiter(lien, token, val, maintenant, R){   // R : remise au comptoir { b, evs } (sinon livraison STLS DRIVE)
+    const numero = val.bl, cle = R ? 'retrait_' + (lien.agence || '') + '_' + numero : token + '_' + numero + '_' + String(val.id || val.dateHeureAppareil || '').replace(/[^\w-]/g, '').slice(0, 60);
     if(faits.has(cle)) return;
     if(await store.getDoc('stls_pod_envois/' + cle)){ faits.add(cle); return; }
     const ag = lien.agence || '';
-    const b = await store.getDoc('stls_depot/agency_' + ag + '/bonsLivraison/' + numero);
+    const b = R ? R.b : await store.getDoc('stls_depot/agency_' + ag + '/bonsLivraison/' + numero);
     if(!b){ return; }
     const A = await agence(ag), noms = [...new Set((b.commandes || []).map(c => String(c.client || '').trim().toLowerCase()).filter(Boolean))];
     const clients = (A.clients || []).filter(c => noms.indexOf(String(c.nom || '').trim().toLowerCase()) >= 0 && c.podMail && c.podMail.actif && emailsValides(c.podMail.emails).length);
     if(!clients.length){ await store.setDoc('stls_pod_envois/' + cle, { statut: 'sans_option', bl: numero, agence: ag, token, le: new Date().toISOString() }); faits.add(cle); return; }
     // toutes les preuves de ce BL sur ce lien, dans l'ordre
-    let evs = (await store.listWhere('stls_livreur/' + token + '/evenements', 'bl', '==', numero)).map(d => Object.assign({ id: d.id }, d.data));
+    let evs = R ? R.evs : (await store.listWhere('stls_livreur/' + token + '/evenements', 'bl', '==', numero)).map(d => Object.assign({ id: d.id }, d.data));
     evs.sort((x, y) => String(x.dateHeureAppareil || '').localeCompare(String(y.dateHeureAppareil || '')));
     const ids = {}; evs.forEach(e => { ids[e.id] = e; });
     evs = evs.filter(e => e.photoPath || e.signaturePath || !/^photo_/.test(e.type || '') || !(ids[e.id + '_m'] && ids[e.id + '_m'].photoPath));
@@ -175,14 +176,14 @@ function creerEnvoiPod(store, opts){
       if(type === 'sans_photos_lien' && photos.length){
         const id = crypto.randomBytes(18).toString('base64url');
         const liste = [];
-        for(const p of photos){ try{ liste.push({ titre: (PHOTOS.find(x => x[0] === p.type) || [])[1] || 'Photo', url: await store.urlPublique(p.photoPath), le: p.dateHeureAppareil || '', gps: gps(p, true) }); }catch(e){ log('photo', p.photoPath, e.message); } }
+        for(const p of photos){ try{ liste.push({ titre: (PHOTOS.find(x => x[0] === p.type) || [])[1] || 'Photo', url: /^data:image\//.test(p.photoPath) ? p.photoPath : await store.urlPublique(p.photoPath), le: p.dateHeureAppareil || '', gps: gps(p, true) }); }catch(e){ log('photo', p.photoPath, e.message); } }
         await store.setDoc('stls_pod/' + id, { bl: numero, destinataire: b.contremarque || '', ville: (b.contremarqueAdresse || {}).ville || '', client: cl.nom || '', livreLe: val.dateHeureAppareil || '', photos: liste,
           agence: ag, agenceNom: agL.name || '', creeLe: new Date().toISOString(), expireLe: new Date(Date.now() + 365 * 86400000).toISOString() });
         lienPhotos = baseLien + '?id=' + id;
       }
-      const pdf = await pdfPod({ b, evs, siege, type, lien: lienPhotos, store });
+      const pdf = await pdfPod({ b, evs, siege, type, lien: lienPhotos, store, retrait: !!R });
       const t = mailer(); if(!t) return;   // reviendra au prochain tour, sans rien marquer
-      const sujet = 'POD - BL ' + numero + ' - ' + (b.contremarque || '') + ' - livré le ' + dateFr(val.dateHeureAppareil).slice(0, 10);
+      const sujet = 'POD - BL ' + numero + ' - ' + (b.contremarque || '') + (R ? ' - remis au comptoir le ' : ' - livré le ') + dateFr(val.dateHeureAppareil).slice(0, 10);
       const texte = 'Bonjour,\n\nVeuillez trouver ci-joint la preuve de livraison du BL ' + numero + ' (' + (b.contremarque || '') + (((b.contremarqueAdresse || {}).ville) ? ', ' + b.contremarqueAdresse.ville : '') + '), livré le ' + dateFr(val.dateHeureAppareil) + '.\n' +
         (lienPhotos ? '\nPhotos de la livraison : ' + lienPhotos + '\n' : '') + '\nCordialement,\n' + (agL.name || 'STLS') + (agL.telephone ? '\n' + agL.telephone : '') + '\n\n(Message envoyé automatiquement, merci de ne pas répondre directement à cet e-mail.)';
       await t.sendMail({ from: smtp.from, to: dest.join(', '), replyTo: smtp.replyTo || undefined, subject: sujet, text: texte,
@@ -209,6 +210,21 @@ function creerEnvoiPod(store, opts){
           const v = parBL[numero];
           if(ageMin(v.dateHeureAppareil, maintenant) < 3) continue;
           try{ await traiter(l.data, l.id, v, maintenant); }catch(e){ log('POD', numero, 'en échec :', e.message); }
+        }
+      }
+      // emportés remis au comptoir (STLS LOG) : le BL porte la remise (nom, photo, signature)
+      const G = await globalDoc();
+      for(const a of (G.agenciesList || [])){
+        let bls;
+        try{ bls = await store.listWhere('stls_depot/agency_' + a.code + '/bonsLivraison', 'retraitRemisLe', '>=', depuis); }catch(e){ log('remises', a.code, e.message); continue; }
+        for(const d of bls){
+          const b = Object.assign({ numero: d.id }, d.data), lv = b.livraison || {};
+          if(b.statut !== 'livre' || lv.mode !== 'retrait' || ageMin(lv.le, maintenant) < 1) continue;
+          const evs = [{ id: 'r1', bl: b.numero, type: 'remise_comptoir', dateHeureAppareil: lv.le }, { id: 'r2', bl: b.numero, type: 'livraison_validee', dateHeureAppareil: lv.le, recepteur: lv.recepteur || '', par: lv.par || '', gpsIndisponible: true }];
+          if(lv.signature) evs.push({ id: 'r3', bl: b.numero, type: 'signature_client', signaturePath: lv.signature, signataire: lv.recepteur || '', dateHeureAppareil: lv.le, gpsIndisponible: true });
+          if(lv.photo) evs.push({ id: 'r4', bl: b.numero, type: 'photo_livraison', photoPath: lv.photo, dateHeureAppareil: lv.le, gpsIndisponible: true });
+          evs.push({ id: 'r5', bl: b.numero, type: 'reserves', aReserves: !!lv.reserves, description: lv.reserves || '', dateHeureAppareil: lv.le });
+          try{ await traiter({ agence: a.code }, '', evs[1], maintenant, { b, evs }); }catch(e){ log('POD remise', b.numero, 'en échec :', e.message); }
         }
       }
     }finally{ enCours = false; }

@@ -75,7 +75,7 @@
 // Les étiquettes portent un QR « STLS1.… » qui n'est pas un lien : scanné avec l'appareil photo d'un téléphone, il ne mène nulle part.
 // STLS LOG (compte du réseau obligatoire) le lit : flux de l'étiquette pour son agence, déclaration d'un colis dévoyé pour tout le réseau.
 // Les anciennes étiquettes (QR = lien « ?r=… ») sont renvoyées ici par le TMS et ne s'ouvrent qu'après connexion.
-var VERSION = '1.1';
+var VERSION = '1.2';
 var firebaseConfig = {
   apiKey: "AIzaSyDEOdOoZyWmKZyDDe6c83TBBiMQUF5z1Qk",
   authDomain: "gestion-depot-de9a4.firebaseapp.com",
@@ -467,7 +467,7 @@ async function validerRemise(){
         tx.set(ref, rec);
       });
     }
-    await agCol().collection('bonsLivraison').doc(b.numero).set({ statut: 'livre',
+    await agCol().collection('bonsLivraison').doc(b.numero).set({ statut: 'livre', retraitRemisLe: le,   // lu par l'agent du NAS pour l'envoi du POD
       livraison: { le: le, par: par, mode: 'retrait', recepteur: nom, photo: U.photo, signature: U.signature, reserves: res, source: 'STLS LOG' },
       retrait: Object.assign({}, b.retrait || {}, { remis: { le: le, par: par, recepteur: nom } }) }, { merge: true });
     U.photo = ''; U.signature = ''; U.retrait = null;
