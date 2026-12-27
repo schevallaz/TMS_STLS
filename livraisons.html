@@ -695,7 +695,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0131';
+var APP_VERSION = '2026.0132';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -5220,13 +5220,23 @@ function renderRdvAlerteImp(){
   var lim = rdvAlerteJours(), auj = todayIso();
   var l = (rdvStock.alertesImp || []).map(function(g){ var j = Math.round((new Date(g.imp+'T00:00:00') - new Date(auj+'T00:00:00')) / 86400000); return { g: g, j: j }; })
     .filter(function(x){ return x.j <= lim; }).sort(function(a, b){ return a.j - b.j; });
-  if(!l.length){ el.style.display = 'none'; el.innerHTML = ''; return; }
-  var ouvert = !!el.querySelector('details[open]');
+  // BL incomplets (adresse, téléphone, marchandise…) dont la date approche
+  var limB = rdvAlerteBLJours(), manq = state.bons.filter(function(b){ if(b.statut !== 'incomplet' || b.type === 'emporte') return false; var d = bonDateLivraison(b); if(!d) return false;
+    return Math.round((new Date(d+'T00:00:00') - new Date(auj+'T00:00:00')) / 86400000) <= limB; }).sort(function(a, b){ return bonDateLivraison(a).localeCompare(bonDateLivraison(b)); });
+  var ouvB = !!el.querySelector('details.alB[open]'), hB = manq.length ? '<details class="alB"'+(ouvB ? ' open' : '')+' style="margin-top:'+(l.length ? '8px' : '0')+';"><summary style="cursor:pointer;font-weight:700;color:#c0392b;">🧩 '+manq.length+' BL incomplet'+(manq.length > 1 ? 's' : '')+' à livrer dans '+limB+' jour'+(limB > 1 ? 's' : '')+' ou moins</summary>'+
+    '<div class="hint" style="margin:6px 0;">Complète-les maintenant, sinon ils ne pourront pas entrer en tournée. Délai réglable dans Gestion Dépôt › Paramètres › Référentiels › Alertes de flux.</div>'+
+    manq.map(function(b){ var d = bonDateLivraison(b), j = Math.round((new Date(d+'T00:00:00') - new Date(auj+'T00:00:00')) / 86400000), m = controlerBL(b).checks.filter(function(c){ return !c.ok; }).map(function(c){ return c.label; });
+      return '<div class="sub" style="padding:4px 0;border-top:1px solid #f0d4d4;"><a href="#" data-bl-ouvrir="'+escapeHtml(b.numero)+'" style="font-weight:700;color:var(--accent);">BL '+escapeHtml(b.numero)+'</a> · '+escapeHtml(b.contremarque || '—')+' — '+escapeHtml(fmtDate(d))+' <span style="color:#c0392b;font-weight:700;">('+(j < 0 ? 'dépassée de '+(-j)+' j' : (j === 0 ? 'aujourd\'hui' : 'J-'+j))+')</span> · manque : '+escapeHtml(m.join(', ') || '?')+'</div>'; }).join('')+'</details>' : '';
+  if(!l.length && !manq.length){ el.style.display = 'none'; el.innerHTML = ''; return; }
+  var ouvert = !!el.querySelector('details:not(.alB)[open]');
   el.style.display = '';
-  el.innerHTML = '<details'+(ouvert ? ' open' : '')+'><summary style="cursor:pointer;font-weight:700;color:#c0392b;">⏰ '+l.length+' contremarque'+(l.length > 1 ? 's' : '')+' à date impérative pas encore complète'+(l.length > 1 ? 's' : '')+' (J-'+lim+')</summary>'+
+  if(!l.length){ el.innerHTML = hB; return; }
+  el.innerHTML = ('<details'+(ouvert ? ' open' : '')+'><summary style="cursor:pointer;font-weight:700;color:#c0392b;">⏰ '+l.length+' contremarque'+(l.length > 1 ? 's' : '')+' à date impérative pas encore complète'+(l.length > 1 ? 's' : '')+' (J-'+lim+')</summary>'+
     '<div class="hint" style="margin:6px 0;">Des commandes attendues ne sont pas reçues : relance le fournisseur ou planifie la ramasse, sinon la livraison ne pourra pas être faite à sa date. Délai réglable dans Gestion Dépôt › Paramètres › Référentiels › Alertes de flux.</div>'+
-    l.map(function(x){ return '<div class="sub" style="padding:4px 0;border-top:1px solid #f0d4d4;"><strong>'+escapeHtml(x.g.contremarque || '—')+'</strong> — impérative <strong>'+escapeHtml(fmtDate(x.g.imp))+'</strong> <span style="color:#c0392b;font-weight:700;">('+(x.j < 0 ? 'dépassée de '+(-x.j)+' j' : (x.j === 0 ? 'aujourd\'hui' : 'J-'+x.j))+')</span> · non reçue'+(x.g.manquantes.length > 1 ? 's' : '')+' : '+escapeHtml(x.g.manquantes.map(function(d){ return (d.labelNumber || '?')+(d.client ? ' ('+d.client+')' : ''); }).join(', '))+'</div>'; }).join('')+'</details>';
+    l.map(function(x){ return '<div class="sub" style="padding:4px 0;border-top:1px solid #f0d4d4;"><strong>'+escapeHtml(x.g.contremarque || '—')+'</strong> — impérative <strong>'+escapeHtml(fmtDate(x.g.imp))+'</strong> <span style="color:#c0392b;font-weight:700;">('+(x.j < 0 ? 'dépassée de '+(-x.j)+' j' : (x.j === 0 ? 'aujourd\'hui' : 'J-'+x.j))+')</span> · non reçue'+(x.g.manquantes.length > 1 ? 's' : '')+' : '+escapeHtml(x.g.manquantes.map(function(d){ return (d.labelNumber || '?')+(d.client ? ' ('+d.client+')' : ''); }).join(', '))+'</div>'; }).join('')+'</details>') + hB;
 }
+function rdvAlerteBLJours(){ var r = ((state.base && state.base.alertesFlux) || {}).blIncompletJours, v = Number(r); return (r !== '' && r != null && isFinite(v) && v >= 0) ? v : 3; }
+document.addEventListener('click', function(ev){ var a = ev.target.closest && ev.target.closest('[data-bl-ouvrir]'); if(!a) return; ev.preventDefault(); openBonFiche(a.getAttribute('data-bl-ouvrir')); });
 function renderRdvStock(){
   var el = document.getElementById('rdvStock'); if(!el) return;
   if(!rdvStock.groupes){ el.innerHTML = '<div class="hint">Chargement…</div>'; return; }
@@ -5823,7 +5833,7 @@ function renderRdvQueue(openNumero){
   // ----- file "Prise de RDV" -----
   var all = state.bons.filter(isInRdvQueue);
   document.getElementById('rdvQueueCount').textContent = all.length ? '('+all.length+')' : '';
-  try{ renderRdvStock(); renderRdvPlanif(); renderRdvEnl(); if(rdvVue === 'pris') renderRdvPris(); rdvMajCompteurs(); }catch(e){ console.error('RDV', e); }
+  try{ renderRdvStock(); renderRdvPlanif(); renderRdvEnl(); renderRdvAlerteImp(); if(rdvVue === 'pris') renderRdvPris(); rdvMajCompteurs(); }catch(e){ console.error('RDV', e); }
   var items = sortBonsForExploitation(all.filter(function(b){ return !q || bonMatchesQuery(b, q); }));
   var el = document.getElementById('rdvQueue');
   if(!items.length){

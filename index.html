@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Gestion dépôt STLS</title>
-<meta name="app-version" content="2026.0223">
+<meta name="app-version" content="2026.0224">
 <script>
 // Ancienne étiquette (QR = lien « ?r=R000123 ») scannée avec l'appareil photo : rien de l'application n'est affiché,
 // on passe la main à STLS LOG, qui exige un compte du réseau pour lire l'étiquette.
@@ -752,7 +752,7 @@
       <h2>📞 RDV à proposer <span id="planNb-rdv" style="font-weight:400;color:var(--ink-soft);"></span></h2>
       <div style="padding:12px 14px;border-radius:12px;background:#eef6f3;border:1px solid #b9e2d3;margin:0 0 12px;">
         <div style="font-weight:700;margin-bottom:4px;">Les RDV se gèrent maintenant à un seul endroit : Livraisons › Prise de RDV</div>
-        <div class="hint" style="margin:0 0 8px;">Tu y trouves les BL à confirmer, les commandes en stock sans BL (avec ou sans date), les commandes planifiées depuis la carte, les enlèvements et la validation exploitant. La planification sur la carte se fait toujours ici, dans « Commande à livrer ».</div>
+        <div class="hint" style="margin:0 0 8px;">Tu y trouves les BL à confirmer, les commandes en stock sans BL (avec ou sans date), les commandes planifiées depuis la carte, les enlèvements et la validation exploitant. Le nombre de la tuile est le même total. La planification sur la carte se fait toujours ici, dans « Commande à livrer ».</div>
         <a class="btn accent" href="livraisons.html#tab=rdv" style="width:auto;display:inline-block;text-decoration:none;">📞 Ouvrir la Prise de RDV</a>
         <button type="button" class="btn ghost" id="planRdvAncien" style="width:auto;margin-left:6px;">Voir l'ancienne liste</button>
       </div>
@@ -13735,8 +13735,7 @@ function renderPlanifRdv(){
           }).join('')+actions+'</div>';
       }).join('')+'</div>';
   }).join('') : '<div class="empty">'+(q ? 'Aucun résultat' : 'Aucune commande planifiée. Sélectionne des commandes sur la carte de « Commande à livrer » pour les planifier sur une tournée.')+'</div>';
-  var cmStock = {}; rdvStockCommandes().forEach(function(h){ if(!h.planif && !(h.bonLivraisonId)) cmStock[String(h.contremarque || h.id).trim().toLowerCase()] = 1; });
-  document.getElementById('planCount-rdv').textContent = aProposer + Object.keys(cmStock).length;   // même logique que Livraisons › Prise de RDV (hors BL et enlèvements, comptés là-bas)
+  majCompteurRdv();   // même total que Livraisons › Prise de RDV
   document.getElementById('planSub-rdv').textContent = nbClients ? nbClients+' client'+(nbClients > 1 ? 's' : '')+' planifié'+(nbClients > 1 ? 's' : '') : '';
   document.getElementById('planNb-rdv').textContent = nbClients ? '('+aProposer+' à traiter)' : '';
 }
@@ -13764,6 +13763,36 @@ document.getElementById('planList-rdv').addEventListener('click', async function
   var f = form.querySelector('input'); if(f) f.focus();
 });
 document.getElementById('planSearch-rdv').addEventListener('input', renderPlanifRdv);
+// total « RDV à prendre » identique à Livraisons › Prise de RDV : BL à confirmer + commandes en stock sans BL (par contremarque et destination)
+// + commandes planifiées depuis la carte en attente de réponse + enlèvements sans date
+var rdvCptCollectes = { le: 0, l: null, enCours: false };
+async function majCompteurRdv(){
+  var finis = ['livre','retourne','annule'];
+  var bls = Object.keys(blDetails || {}).map(function(k){ return blDetails[k]; }).filter(Boolean), nbBL = 0;
+  bls.forEach(function(b){
+    if(finis.indexOf(b.statut) >= 0 || b.type === 'emporte') return;
+    if(b.statut === 'complet' || b.statut === 'a_prendre_rdv' || b.statut === 'rdv_en_cours'){ nbBL++; return; }
+    if(['affecte_tournee','a_valider_exploitant','valide_pour_tournee','rdv_valide'].indexOf(b.statut) >= 0 || (b.affectation && b.affectation.instanceId)) return;
+    var r = b.rdv || {}, d = (b.estImperative && b.dateImperative) || r.date || b.dateSouhaitee || b.dateLivraisonPrevue || b.dateImperative || '';
+    if(!d) nbBL++;
+  });
+  var stock = {}, planif = {};
+  (state.historyIndex || []).forEach(function(h){
+    if(!h || h.deletedAt || !h.receivedAt || h.exitedAt) return;
+    if(h.planif){ if(((h.planif.rdv || {}).etat || 'a_proposer') !== 'accepte' && !h.bonLivraisonId) planif[h.planif.instanceId+'|'+String(h.contremarque || '').trim().toLowerCase()] = 1; return; }
+    var c = statutCommande(h).code; if((c !== 10 && c !== 15) || h.bonLivraisonId || !String(h.contremarque || '').trim()) return;
+    stock[String(h.contremarque).trim().toLowerCase()+'|'+(h.destination || '')] = 1;
+  });
+  var base = nbBL + Object.keys(stock).length + Object.keys(planif).length;
+  var el = document.getElementById('planCount-rdv'); if(el) el.textContent = base + (rdvCptCollectes.l || 0);
+  if(rdvCptCollectes.enCours || (rdvCptCollectes.l !== null && Date.now() - rdvCptCollectes.le < 120000) || !fsReady() || !configDocRef) return;
+  rdvCptCollectes.enCours = true;
+  try{ var sn = await configDocRef.collection('collectes').get(), n = 0;
+    sn.forEach(function(d){ var c = d.data(); if(c.destination === 'livraison_directe' || c.dateCollecte) return; var b = c.resultBlNumero ? blDetails[c.resultBlNumero] : null; if(b && finis.indexOf(b.statut) >= 0) return; if(c.statut === 'annulee' || c.statut === 'annule') return; n++; });
+    rdvCptCollectes = { le: Date.now(), l: n, enCours: false };
+  }catch(e){ console.error('compteur RDV', e); rdvCptCollectes.enCours = false; return; }
+  var el2 = document.getElementById('planCount-rdv'); if(el2) el2.textContent = base + rdvCptCollectes.l;
+}
 document.getElementById('planRdvAncien').addEventListener('click', function(){ var b = document.getElementById('planRdvAncienBloc'); b.style.display = b.style.display === 'none' ? 'block' : 'none'; this.textContent = b.style.display === 'none' ? 'Voir l\'ancienne liste' : 'Masquer l\'ancienne liste'; });
 // ================= Planning › BL en cours, et alerte « jamais de sortie à 0 kg » =================
 var BL_FINIS = ['livre','retourne','annule'];
@@ -13888,19 +13917,20 @@ var alertesFluxEdit = null;
 async function renderAlertesFlux(){
   var el = document.getElementById('alertesFluxCorps'); if(!el) return;
   if(!alertesFluxEdit){ var d = {}; try{ if(fsReady()){ var sn = await configDocRef.get(); d = sn.exists ? sn.data() : {}; } }catch(e){ console.error('alertes de flux', e); }
-    alertesFluxEdit = Object.assign({ imperativeJours: DATE_IMPERATIVE_ALERTE_JOURS }, d.alertesFlux || {}); }
+    alertesFluxEdit = Object.assign({ imperativeJours: DATE_IMPERATIVE_ALERTE_JOURS, blIncompletJours: 3 }, d.alertesFlux || {}); }
   var admin = !!state.isAdmin, dis = admin ? '' : ' disabled';
   el.innerHTML = (admin ? '' : '<div class="hint" style="margin-bottom:10px;">Seul un administrateur peut modifier ces réglages.</div>')+
     '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:14px;">Prévenir quand une commande à date impérative n\'est pas complète à <input type="number" min="0" max="60" step="1" id="alfImpJours" value="'+escapeHtml(String(alertesFluxEdit.imperativeJours))+'" style="width:80px;padding:7px 9px;border:1px solid var(--line-strong);border-radius:8px;font-size:14px;"'+dis+'> jours de sa date</div>'+
+    '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:14px;">Prévenir quand un BL est incomplet (adresse, téléphone, marchandise…) à <input type="number" min="0" max="60" step="1" id="alfBlJours" value="'+escapeHtml(String(alertesFluxEdit.blIncompletJours))+'" style="width:80px;padding:7px 9px;border:1px solid var(--line-strong);border-radius:8px;font-size:14px;"'+dis+'> jours de sa date de livraison</div>'+
     '<p class="hint" style="margin:0;">Complète = toutes les commandes attendues de la contremarque sont reçues. L\'alerte s\'affiche dans Gestion Dépôt › Planning et en tête de Livraisons › Prise de RDV.</p>'+
     '<div id="alfMsg" style="margin-top:8px;font-size:12.5px;"></div>'+
     (admin ? '<div class="btn-row"><button type="button" class="btn accent" id="btnAlfEnregistrer" style="width:100%;">Enregistrer</button></div>' : '');
 }
 document.addEventListener('click', async function(ev){
   if(!ev.target.closest || !ev.target.closest('#btnAlfEnregistrer')) return;
-  var v = parseInt(document.getElementById('alfImpJours').value, 10), msg = document.getElementById('alfMsg');
-  if(!(v >= 0 && v <= 60)){ msg.style.color = 'var(--danger)'; msg.textContent = '⚠ Indique un nombre de jours entre 0 et 60'; return; }
-  var val = Object.assign({}, alertesFluxEdit || {}, { imperativeJours: v });
+  var v = parseInt(document.getElementById('alfImpJours').value, 10), vb = parseInt(document.getElementById('alfBlJours').value, 10), msg = document.getElementById('alfMsg');
+  if(!(v >= 0 && v <= 60) || !(vb >= 0 && vb <= 60)){ msg.style.color = 'var(--danger)'; msg.textContent = '⚠ Indique des nombres de jours entre 0 et 60'; return; }
+  var val = Object.assign({}, alertesFluxEdit || {}, { imperativeJours: v, blIncompletJours: vb });
   try{ await configDocRef.set({ alertesFlux: val }, { merge: true }); state.base.alertesFlux = val; alertesFluxEdit = val; banner('Alertes de flux enregistrées'); renderAlertesFlux();
     setTimeout(function(){ var m = document.getElementById('alfMsg'); if(m){ m.style.color = 'var(--accent)'; m.textContent = '✓ Enregistré.'; } }, 0); if(typeof renderAlerteImperative === 'function') renderAlerteImperative(); }
   catch(e){ msg.style.color = 'var(--danger)'; msg.textContent = '⚠ Enregistrement impossible ('+((e && e.code) || 'erreur')+')'; }
@@ -17648,7 +17678,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0223';
+var APP_VERSION = '2026.0224';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){
