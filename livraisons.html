@@ -695,7 +695,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0132';
+var APP_VERSION = '2026.0133';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -5665,8 +5665,12 @@ function rdvPlanifier(stops, dur, dep){
   var r = evaluer(o); r.ordre = o; return r;
 }
 // plage proposée au client autour de l'heure d'arrivée estimée (pas de 30 min)
-function rdvPlageAutour(eta, largeur, dep){
-  var deb = Math.floor((eta - largeur / 2) / 30) * 30; if(dep != null && deb < Math.floor(dep / 30) * 30) deb = Math.floor(dep / 30) * 30;
+// jamais avant l'heure où l'on peut y être au plus tôt : départ agence + trajet direct, à la demi-heure la plus proche
+// (départ 08:00 + 40 min de route → plage à partir de 08:30)
+function rdvPlageAutour(eta, largeur, dep, auPlusTot){
+  var deb = Math.floor((eta - largeur / 2) / 30) * 30, plancher = dep != null ? Math.floor(dep / 30) * 30 : null;
+  if(auPlusTot != null) plancher = Math.max(plancher != null ? plancher : 0, Math.round(auPlusTot / 30) * 30);
+  if(plancher != null && deb < plancher) deb = plancher;
   return { deb: frHeureMin(deb), fin: frHeureMin(deb + largeur) };
 }
 function rdvHav(a, b){ var R = 6371, dl = (b.lat - a.lat) * Math.PI / 180, dn = (b.lon - a.lon) * Math.PI / 180, x = Math.sin(dl/2)*Math.sin(dl/2) + Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dn/2)*Math.sin(dn/2); return 2 * R * Math.asin(Math.sqrt(x)); }
@@ -5696,7 +5700,7 @@ async function rdvPanierOptimiser(btn){
       if(!dur){ source = 'vol'; dur = pts.map(function(a){ return pts.map(function(b){ return rdvHav(a, b) * 1.3 / 55 * 3600; }); }); }   // repli : distance × 1,3 à 55 km/h
       var dep = hhmmToMin(G.depart) || 480, r = rdvPlanifier(stops, dur, dep);
       res.groupes.push({ cle: G.cle, libelle: G.libelle, depart: G.depart, source: source, fin: r.fin, retard: r.retard, coords: [ag].concat(r.ordre.map(function(s){ return pts[s.i]; })),
-        lignes: r.ordre.map(function(s, n){ return { numero: s.x.b.numero, eta: r.etas[n], deb: s.deb, fin: s.fin, retard: s.fin != null && r.etas[n] > s.fin + 0.5 }; }) });
+        lignes: r.ordre.map(function(s, n){ return { numero: s.x.b.numero, eta: r.etas[n], auPlusTot: dep + (dur[0][s.i] || 0) / 60, deb: s.deb, fin: s.fin, retard: s.fin != null && r.etas[n] > s.fin + 0.5 }; }) });
     }
     if(rdvPanier.jour !== j) return;
     rdvPanier.res = res; rdvPanier.saisie = {};
@@ -5709,7 +5713,7 @@ function rdvPanierPlage(l){
   if(ce) return { deb: (b.rdv||{}).creneauDebut || '', fin: (b.rdv||{}).creneauFin || '', fixe: 'donne' };
   var g = rdvPanier.saisie[l.numero]; if(g) return { deb: g.deb, fin: g.fin, fixe: '' };
   var gr = (rdvPanier.res.groupes || []).find(function(G){ return G.lignes.indexOf(l) >= 0; });
-  var p = rdvPlageAutour(l.eta, rdvPanier.largeur, gr ? hhmmToMin(gr.depart) : null); return { deb: p.deb, fin: p.fin, fixe: '' };
+  var p = rdvPlageAutour(l.eta, rdvPanier.largeur, gr ? hhmmToMin(gr.depart) : null, l.auPlusTot); return { deb: p.deb, fin: p.fin, fixe: '' };
 }
 async function rdvPanierDonner(numero, deb, fin){
   var b = state.bons.find(function(x){ return x.numero === numero; }), j = rdvPanier.jour; if(!b || !j) return false;
