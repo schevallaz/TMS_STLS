@@ -43,7 +43,7 @@ Conseil : ajoute ce dossier à une tâche **Hyper Backup** vers l'autre NAS ou v
 ```sh
 ssh -p 2298 ton-compte-dsm@ip-du-nas
 cd /volume1/docker
-sudo git clone https://github.com/schevallaz/VERSION-001-ETIQUETTES.git stls-tms
+sudo git clone https://github.com/schevallaz/TMS_STLS.git stls-tms
 cd stls-tms/stls-backup
 sudo docker-compose up -d --build
 sudo docker logs -f stls-backup        # Ctrl+C pour quitter l'affichage

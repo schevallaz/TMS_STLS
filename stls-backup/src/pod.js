@@ -131,7 +131,7 @@ async function pdfPod(ctx){
 function creerEnvoiPod(store, opts){
   opts = opts || {};
   const log = (...a) => { if(!opts.silencieux) console.log(O.horodatage(), '[POD]', ...a); };
-  const baseLien = (opts.baseLien || process.env.POD_LIEN_BASE || 'https://schevallaz.github.io/VERSION-001-ETIQUETTES/pod/').replace(/\/?$/, '/');
+  const baseLien = (opts.baseLien || process.env.POD_LIEN_BASE || 'https://tms.stls.fr/pod/').replace(/\/?$/, '/');
   let transport = opts.transport || null, smtpAbsentSignale = false, enCours = false;
   const smtp = { host: process.env.SMTP_HOST, port: +(process.env.SMTP_PORT || 465), secure: String(process.env.SMTP_SECURE || (process.env.SMTP_PORT === '587' ? 'false' : 'true')) === 'true',
     user: process.env.SMTP_USER, pass: process.env.SMTP_PASS, from: process.env.SMTP_FROM || process.env.SMTP_USER, replyTo: process.env.SMTP_REPLY_TO || '' };
