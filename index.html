@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Gestion dépôt STLS</title>
-<meta name="app-version" content="2026.0218">
+<meta name="app-version" content="2026.0219">
 <script>
 // Ancienne étiquette (QR = lien « ?r=R000123 ») scannée avec l'appareil photo : rien de l'application n'est affiché,
 // on passe la main à STLS LOG, qui exige un compte du réseau pour lire l'étiquette.
@@ -9126,7 +9126,10 @@ async function renderBLPanel(idx, contremarqueNom, forceOpen, cmId){
         var cls = []; enStock.forEach(function(h){ var c = clientPourBL(h.clientCode, h.client); if(c && cls.indexOf(c) < 0) cls.push(c); });
         var pp = prestaPourClients(cls);
         return '<div class="field"><label>Type de prestation'+(pp.restreint ? ' <span style="font-weight:400;color:var(--ink-soft);">(prestations prévues pour '+escapeHtml(cls.map(function(c){ return c.nomEntreprise || c.nom || c.code; }).join(', '))+')</span>' : '')+'</label><select id="blPresta-'+idx+'"><option value="">— non précisé —</option>'+
-          pp.liste.map(function(t){ return '<option value="'+escapeHtml(t.code)+'"'+(t.code === pp.defaut ? ' selected' : '')+'>'+escapeHtml(t.code+' — '+t.libelle)+(t.code === pp.defaut ? ' (défaut)' : '')+'</option>'; }).join('')+'</select></div>';
+          (function(){ var o = function(t){ return '<option value="'+escapeHtml(t.code)+'"'+(t.code === pp.defaut ? ' selected' : '')+'>'+escapeHtml(t.code+' — '+t.libelle)+(t.code === pp.defaut ? ' (défaut)' : '')+'</option>'; };
+            if(!pp.restreint) return pp.liste.map(o).join('');
+            var autres = prestaTypes(state.base.prestationTypes).filter(function(t){ return t.actif !== false && pp.liste.indexOf(t) < 0; });
+            return '<optgroup label="Prestations du client">'+pp.liste.map(o).join('')+'</optgroup>'+(autres.length ? '<optgroup label="Autres prestations (hors liste du client)">'+autres.map(o).join('')+'</optgroup>' : ''); })()+'</select></div>';
       })()+
       '<div style="display:flex;gap:18px;margin-bottom:10px;">'+
         '<label style="display:flex;align-items:center;gap:6px;font-weight:400;margin:0;"><input type="checkbox" id="blReprise-'+idx+'" style="width:17px;height:17px;">Reprise</label>'+
@@ -17537,7 +17540,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0218';
+var APP_VERSION = '2026.0219';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){
