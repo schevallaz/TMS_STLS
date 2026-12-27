@@ -2,7 +2,8 @@
 // Agent de sauvegarde du TMS STLS, sur le NAS.
 // - chaque minute : signe de vie (stls_backup/etat), contrôle du disque, sauvegarde quotidienne à l'heure réglée
 //   (rattrapée si le NAS était éteint), BACKUP automatique du mois écoulé le 1er du mois (archive seulement, jamais de purge) ;
-// - en continu : exécute les demandes du TMS (stls_backup_demandes) : sauvegarde, BACKUP, purge confirmée, restauration, contrôle.
+// - en continu : exécute les demandes du TMS (stls_backup_demandes) : sauvegarde, BACKUP, purge confirmée, restauration, contrôle ;
+// - chaque minute : envoi automatique des POD par e-mail aux clients qui l'ont activé (src/pod.js).
 // Réglages lus dans stls_backup/config (Paramètres › Sauvegardes du TMS).
 const fs = require('fs');
 const path = require('path');
@@ -101,6 +102,12 @@ function creerAgent(store, opts){
     const boucle = async () => { if(arret) return; try{ await traiterDemandes(); }catch(e){ log('demandes', e.message); } setTimeout(boucle, 15000); };
     const boucleMinute = async () => { if(arret) return; try{ await cycle(); }catch(e){ log('cycle', e.message); } setTimeout(boucleMinute, 60000); };
     setTimeout(boucle, 2000); setTimeout(boucleMinute, 60000);
+    // envoi automatique des POD par e-mail (clients pour qui l'option est activée dans le TMS)
+    if(opts.pod !== false){
+      const pod = require('./pod').creerEnvoiPod(store, { silencieux: opts.silencieux });
+      const bouclePod = async () => { if(arret) return; try{ await pod.cycle(); }catch(e){ log('POD', e.message); } setTimeout(bouclePod, 60000); };
+      setTimeout(bouclePod, 20000);
+    }
     // contrôle d'intégrité de toutes les archives chaque dimanche à l'heure de la sauvegarde + 1 h
     setInterval(async () => { const d = new Date(); if(d.getDay() === 0 && d.getHours() === ((+String(cfg.heure).split(':')[0] + 1) % 24) && d.getMinutes() === 0) try{ await executer('Contrôle hebdomadaire', () => OP.controle(store, racine, cfg, '', 'agent (hebdomadaire)')); }catch(e){} }, 60000);
   }

@@ -10,6 +10,9 @@ services:
       - TZ=Europe/Paris
       - BACKUP_ROOT=/backup
       - STORAGE_BUCKET=gestion-depot-de9a4.firebasestorage.app
+    # boîte mail d'envoi des POD (SMTP) : fichier hors du dépôt Git, voir README « Envoi automatique des POD »
+    env_file:
+      - /volume1/docker/stls-backup/secrets/smtp.env
     volumes:
       # dossier partagé du NAS où sont écrites les sauvegardes (le sous-dossier se règle dans le TMS)
       - /volume1/STLS-Backup:/backup

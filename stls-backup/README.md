@@ -51,7 +51,42 @@ sudo docker logs -f stls-backup        # Ctrl+C pour quitter l'affichage
 Dans les journaux, la ligne `agent de sauvegarde 1.0.0 — dossier /backup` doit apparaître. Côté TMS, Paramètres › Sauvegardes › 📡 État doit afficher « 🟢 Agent en ligne ».
 
 ### 4. Règles Firestore
-Publie `regles-firestore-v26.txt`, à la racine du dépôt, dans Console Firebase › Firestore › Règles.
+Publie la dernière version des règles (`regles-firestore-v35.txt` ou plus récente), à la racine du dépôt, dans Console Firebase › Firestore › Règles.
+
+## Envoi automatique des POD par e-mail
+
+Depuis la version avec `src/pod.js`, l'agent envoie aussi la **preuve de livraison (POD)** par e-mail, quelques minutes après chaque livraison validée dans STLS DRIVE, aux clients pour qui l'option est cochée dans le TMS (Base › Fiche client › 📧 Envoi automatique du POD : type de POD et adresses e-mail).
+
+| Type de POD (fiche client) | Contenu de l'e-mail |
+|---|---|
+| POD sans photos + lien (recommandé) | PDF léger (signatures, réserves, historique) + lien sécurisé vers les photos (page `pod/` du site, valable 1 an) |
+| POD complet | PDF avec les photos |
+| POD sans photos | PDF seul |
+
+Chaque envoi est tracé dans `stls_pod_envois` et s'affiche dans le TMS (Livraisons › Preuves / POD du BL : « 📧 POD envoyé le … à … »).
+
+### Régler la boîte mail d'envoi (une seule fois)
+Avec File Station, crée le fichier texte **`/volume1/docker/stls-backup/secrets/smtp.env`** (il est **obligatoire**, même vide, pour que l'agent démarre) :
+```
+SMTP_HOST=ssl0.ovh.net
+SMTP_PORT=465
+SMTP_USER=contact@ton-domaine.fr
+SMTP_PASS=le-mot-de-passe-de-la-boite
+SMTP_FROM=STLS <contact@ton-domaine.fr>
+SMTP_REPLY_TO=contact@ton-domaine.fr
+```
+Valeurs selon le fournisseur de la boîte :
+
+| Fournisseur | SMTP_HOST | SMTP_PORT |
+|---|---|---|
+| OVH | `ssl0.ovh.net` | 465 |
+| Gmail / Google Workspace | `smtp.gmail.com` (mot de passe d'application obligatoire) | 465 |
+| Outlook / Microsoft 365 | `smtp.office365.com` | 587 |
+| IONOS | `smtp.ionos.fr` | 465 |
+
+Puis relance l'agent (voir « Mise à jour »). Tant que la boîte n'est pas réglée, l'agent écrit « boîte mail non réglée » dans ses journaux et **garde les POD en attente** : ils partent dès que le réglage est fait (livraisons des 3 derniers jours).
+
+⚠ Ce fichier contient un mot de passe : il reste dans `secrets/`, jamais dans GitHub.
 
 ## Mise à jour
 ```sh
@@ -76,6 +111,8 @@ Si le disque n'est pas branché, ou s'il est plein ou en lecture seule, l'agent 
 Le rapport affiché après chaque restauration compte les documents par type et vérifie les références : BL → tournée, tournée → lien chauffeur, preuve → photo, commande → BL.
 
 ## Tests
+
+`node test/test-pod.js` : envoi des POD (réglage client, attente des signatures, envoi unique, lien des photos, PDF).
 ```sh
 npm install && npm test
 ```

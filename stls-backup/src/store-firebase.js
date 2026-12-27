@@ -43,7 +43,14 @@ function creer(opts){
     async download(p){ const [b] = await bucket.file(p).download(); return b; },
     async upload(p, buf, type){ await bucket.file(p).save(buf, { contentType: type || 'application/octet-stream', resumable: false }); },
     async deleteFile(p){ await bucket.file(p).delete({ ignoreNotFound: true }); },
-    async fileExists(p){ const [e] = await bucket.file(p).exists(); return e; }
+    async fileExists(p){ const [e] = await bucket.file(p).exists(); return e; },
+    // lien permanent de téléchargement (jeton Firebase Storage du fichier, créé s'il n'existe pas) : pages publiques des POD
+    async urlPublique(p){
+      const f = bucket.file(p), [m] = await f.getMetadata();
+      let jeton = ((m.metadata || {}).firebaseStorageDownloadTokens || '').split(',')[0];
+      if(!jeton){ jeton = require('crypto').randomUUID(); await f.setMetadata({ metadata: { firebaseStorageDownloadTokens: jeton } }); }
+      return 'https://firebasestorage.googleapis.com/v0/b/' + bucket.name + '/o/' + encodeURIComponent(p) + '?alt=media&token=' + jeton;
+    }
   };
 }
 module.exports = { creer };

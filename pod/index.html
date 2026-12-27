@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Photos de livraison — STLS</title>
+<style>
+  body{ margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:#f4f5f8; color:#1d2433; }
+  .page{ max-width:900px; margin:0 auto; padding:18px 14px 40px; }
+  .entete{ background:#0f6b57; color:#fff; border-radius:14px; padding:16px 18px; margin-bottom:14px; }
+  .entete h1{ margin:0 0 4px; font-size:20px; }
+  .entete div{ opacity:.9; font-size:14px; }
+  .grille{ display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:12px; }
+  .ph{ background:#fff; border:1px solid #e3e6ee; border-radius:12px; overflow:hidden; }
+  .ph img{ width:100%; height:220px; object-fit:cover; display:block; cursor:zoom-in; background:#eee; }
+  .ph div{ padding:8px 10px; font-size:13px; color:#667085; }
+  .ph b{ color:#1d2433; }
+  .msg{ text-align:center; padding:60px 10px; color:#667085; }
+  .zoom{ position:fixed; inset:0; background:rgba(0,0,0,.9); display:flex; align-items:center; justify-content:center; z-index:9; cursor:zoom-out; }
+  .zoom img{ max-width:96vw; max-height:92vh; }
+  .pied{ margin-top:18px; font-size:12px; color:#98a2b3; text-align:center; }
+</style>
+</head>
+<body>
+<div class="page" id="page"><div class="msg">Chargement…</div></div>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
+<script>
+// Page publique des photos d'un POD envoyé par e-mail : le lien contient un identifiant aléatoire (impossible à deviner) ;
+// seule cette livraison est lisible, jamais la liste des autres.
+(function(){
+  var esc = function(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); };
+  var dateFr = function(iso){ var d = new Date(iso||''); return isNaN(d.getTime()) ? '' : d.toLocaleDateString('fr-FR')+' à '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); };
+  var P = document.getElementById('page'), id = new URLSearchParams(location.search).get('id') || '';
+  if(!/^[\w-]{16,}$/.test(id) || !window.firebase){ P.innerHTML = '<div class="msg">Lien incomplet ou invalide.</div>'; return; }
+  firebase.initializeApp({ apiKey: "AIzaSyDEOdOoZyWmKZyDDe6c83TBBiMQUF5z1Qk", authDomain: "gestion-depot-de9a4.firebaseapp.com", projectId: "gestion-depot-de9a4", storageBucket: "gestion-depot-de9a4.firebasestorage.app", messagingSenderId: "521206560933", appId: "1:521206560933:web:22bead871abbd50d19354c" });
+  firebase.firestore().collection('stls_pod').doc(id).get().then(function(d){
+    if(!d.exists){ P.innerHTML = '<div class="msg">Ce lien n\'existe pas ou n\'est plus disponible.</div>'; return; }
+    var x = d.data();
+    if(x.expireLe && new Date(x.expireLe) < new Date()){ P.innerHTML = '<div class="msg">Ce lien a expiré. Contactez '+esc(x.agenceNom || 'STLS')+'.</div>'; return; }
+    P.innerHTML = '<div class="entete"><h1>📷 Photos de livraison — BL '+esc(x.bl)+'</h1><div>'+esc([x.destinataire, x.ville].filter(Boolean).join(' · '))+(x.livreLe ? ' — livré le '+esc(dateFr(x.livreLe)) : '')+'</div>'+(x.client ? '<div>Donneur d\'ordre : '+esc(x.client)+'</div>' : '')+'</div>'+
+      ((x.photos||[]).length ? '<div class="grille">'+x.photos.map(function(p){ return '<div class="ph"><img loading="lazy" src="'+esc(p.url)+'" alt=""><div><b>'+esc(p.titre)+'</b><br>'+esc(dateFr(p.le))+(p.gps ? ' · '+esc(p.gps) : '')+'</div></div>'; }).join('')+'</div>' : '<div class="msg">Aucune photo pour cette livraison.</div>')+
+      '<div class="pied">'+esc(x.agenceNom || 'STLS')+' · lien valable jusqu\'au '+esc(x.expireLe ? new Date(x.expireLe).toLocaleDateString('fr-FR') : '')+'</div>';
+    Array.prototype.forEach.call(P.querySelectorAll('.ph img'), function(im){ im.onclick = function(){ var z = document.createElement('div'); z.className = 'zoom'; z.innerHTML = '<img src="'+im.src+'">'; z.onclick = function(){ z.remove(); }; document.body.appendChild(z); }; });
+  }).catch(function(){ P.innerHTML = '<div class="msg">Lecture impossible pour le moment. Réessayez plus tard.</div>'; });
+})();
+</script>
+</body>
+</html>

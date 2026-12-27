@@ -661,7 +661,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0114';
+var APP_VERSION = '2026.0115';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -7026,7 +7026,8 @@ function preuvesPanelHtml(numero){
   }
   html += alerteEnlevementHtml(numero, events, !b || b.statut!=='affecte_tournee');
   if(validation || echec){
-    html += '<div class="btn-row" style="margin-top:6px;"><button class="btn primary preuve-pod" data-numero="'+escapeHtml(numero)+'" style="width:100%;">📋 Preuve de livraison (PDF)</button></div>';
+    html += '<div class="btn-row" style="margin-top:6px;"><button class="btn primary preuve-pod" data-numero="'+escapeHtml(numero)+'" style="width:100%;">📋 Preuve de livraison (PDF)</button></div>'+
+      '<div class="pod-envois sub" data-numero="'+escapeHtml(numero)+'" style="margin-top:4px;"></div>';
   }
   html += events.map(preuveHtml).join('');
   return html;
@@ -7068,6 +7069,14 @@ function wirePreuvesPanel(container){
       await saveBonPatch(n, { statut:'livre', livraison:{ par:par, le:now, source:'livreur' }, historiqueAffectations:(b.historiqueAffectations||[]).concat([{ action:'livraison', instanceId:(b.affectation||{}).instanceId||'', par:par, le:now, source:'livreur' }]) });
       banner('BL '+n+' marqué livré'); refreshAllBonLists();
     });
+  });
+  // POD envoyé automatiquement par e-mail (agent du NAS)
+  Array.prototype.forEach.call(container.querySelectorAll('.pod-envois'), function(z){
+    if(!fsReady()) return;
+    db.collection('stls_pod_envois').where('bl', '==', z.getAttribute('data-numero')).get().then(function(q){
+      var l = q.docs.map(function(d){ return d.data(); }).filter(function(x){ return x.statut === 'envoye' && (x.a||[]).length; }).sort(function(a, b){ return String(a.le).localeCompare(String(b.le)); });
+      z.innerHTML = l.length ? l.map(function(x){ return '📧 POD envoyé le '+escapeHtml(fmtDateHeureFr(x.le))+' à '+escapeHtml(x.a.join(', '))+(x.lien ? ' · <a href="'+escapeHtml(x.lien)+'" target="_blank" rel="noopener">photos</a>' : ''); }).join('<br>') : '';
+    }).catch(function(){});
   });
   Array.prototype.forEach.call(container.querySelectorAll('.preuve-pod'), function(btn){
     btn.addEventListener('click', async function(){
