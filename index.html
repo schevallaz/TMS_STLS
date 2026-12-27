@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Gestion dépôt STLS</title>
-<meta name="app-version" content="2026.0217">
+<meta name="app-version" content="2026.0218">
 <script>
 // Ancienne étiquette (QR = lien « ?r=R000123 ») scannée avec l'appareil photo : rien de l'application n'est affiché,
 // on passe la main à STLS LOG, qui exige un compte du réseau pour lire l'étiquette.
@@ -1066,6 +1066,9 @@
           <div id="cli-podEmailsAide" class="hint" style="font-size:12px;margin-top:4px;"></div></div>
         <p class="hint" style="font-size:12px;margin:4px 0 0;">Envoyé par l'agent du NAS quelques minutes après la validation de la livraison dans STLS DRIVE (avec les signatures). Une livraison rouverte puis revalidée renvoie un POD corrigé.</p>
       </div>
+      <h2 style="margin-top:16px;font-size:15px;">🧰 Prestations possibles</h2>
+      <p class="hint" style="font-size:12.5px;margin:4px 0 8px;">Coche les prestations proposées à ce client : seules celles-ci seront proposées à la création de ses bons de livraison. Choisis aussi celle par défaut. Aucune case cochée = toutes les prestations sont proposées.</p>
+      <div id="cli-prestaListe"></div>
       <h2 style="margin-top:16px;font-size:15px;">🏢 Entreprise</h2>
       <div class="row2">
         <div class="field">
@@ -5524,7 +5527,7 @@ document.getElementById('clientFicheSelect').addEventListener('change', function
     document.getElementById('cli-natureDefaut').value = '';
     document.getElementById('cli-benneRecyclage').checked = false;
     document.getElementById('cli-departTarif').value = '';
-    podClientRemplir(null);
+    podClientRemplir(null); prestaClientRemplir(null);
     afficherReglagesTarifClient(null);
     return;
   }
@@ -5547,7 +5550,7 @@ document.getElementById('clientFicheSelect').addEventListener('change', function
   document.getElementById('cli-natureDefaut').value = c.natureDefaut||'';
   document.getElementById('cli-benneRecyclage').checked = !!c.benneRecyclage;
   document.getElementById('cli-departTarif').value = c.departTarif==='magasin' ? 'magasin' : '';
-  podClientRemplir(c);
+  podClientRemplir(c); prestaClientRemplir(c);
   afficherReglagesTarifClient(c);
 });
 
@@ -5569,6 +5572,35 @@ function podClientRemplir(c){
   document.getElementById('cli-podType').value = p.type || 'sans_photos_lien';
   document.getElementById('cli-podEmails').value = (p.emails || []).join('\n');
   podClientMaj();
+}
+// prestations possibles du client (liste cochée + prestation par défaut)
+function prestaClientRemplir(c){
+  var el = document.getElementById('cli-prestaListe'); if(!el) return;
+  var poss = (c && Array.isArray(c.prestationsPossibles)) ? c.prestationsPossibles : [], def = (c && c.prestationDefaut) || '';
+  var types = prestaTypes(state.base.prestationTypes).filter(function(t){ return t.actif !== false || poss.indexOf(t.code) >= 0 || t.code === def; });
+  el.innerHTML = types.map(function(t){
+    return '<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--line);">'+
+      '<label style="display:flex;align-items:center;gap:8px;font-weight:400;margin:0;flex:1;"><input type="checkbox" class="cli-presta-ok" data-code="'+escapeHtml(t.code)+'"'+(poss.indexOf(t.code) >= 0 ? ' checked' : '')+' style="width:18px;height:18px;"> <strong>'+escapeHtml(t.code)+'</strong> — '+escapeHtml(t.libelle)+(t.actif === false ? ' <span style="color:#9a6700;font-size:12px;">(inactive)</span>' : '')+'</label>'+
+      '<label style="display:flex;align-items:center;gap:5px;font-weight:400;margin:0;font-size:12.5px;"><input type="radio" name="cli-presta-def" class="cli-presta-def" value="'+escapeHtml(t.code)+'"'+(t.code === def ? ' checked' : '')+' style="width:16px;height:16px;"> par défaut</label></div>';
+  }).join('') + '<label style="display:flex;align-items:center;gap:5px;font-weight:400;margin:6px 0 0;font-size:12.5px;"><input type="radio" name="cli-presta-def" class="cli-presta-def" value=""'+(def ? '' : ' checked')+' style="width:16px;height:16px;"> aucune prestation par défaut</label>';
+}
+function prestaClientLire(){
+  var poss = Array.prototype.filter.call(document.querySelectorAll('#cli-prestaListe .cli-presta-ok'), function(x){ return x.checked; }).map(function(x){ return x.getAttribute('data-code'); });
+  var d = document.querySelector('#cli-prestaListe .cli-presta-def:checked'), def = d ? d.value : '';
+  return { possibles: poss, defaut: def };
+}
+document.getElementById('cli-prestaListe').addEventListener('change', function(ev){   // la prestation par défaut fait partie de la liste
+  var t = ev.target;
+  if(t.classList.contains('cli-presta-def') && t.value){ var cb = document.querySelector('#cli-prestaListe .cli-presta-ok[data-code="'+t.value+'"]'); if(cb && !cb.checked && document.querySelector('#cli-prestaListe .cli-presta-ok:checked')) cb.checked = true; }
+  if(t.classList.contains('cli-presta-ok') && !t.checked){ var r = document.querySelector('#cli-prestaListe .cli-presta-def:checked'); if(r && r.value === t.getAttribute('data-code') && document.querySelector('#cli-prestaListe .cli-presta-ok:checked')) document.querySelector('#cli-prestaListe .cli-presta-def[value=""]').checked = true; }
+});
+// prestations proposées à la création d'un BL pour ces clients : union de leurs listes (aucune liste = toutes les prestations actives)
+function prestaPourClients(clients){
+  var tous = prestaTypes(state.base.prestationTypes), codes = {}, avecListe = false, def = '';
+  (clients || []).forEach(function(c){ if(!c) return; if(Array.isArray(c.prestationsPossibles) && c.prestationsPossibles.length){ avecListe = true; c.prestationsPossibles.forEach(function(k){ codes[k] = true; }); } if(!def && c.prestationDefaut) def = c.prestationDefaut; });
+  var liste = avecListe ? tous.filter(function(t){ return codes[t.code]; }) : tous.filter(function(t){ return t.actif !== false; });
+  if(def && !liste.some(function(t){ return t.code === def; })) def = '';
+  return { liste: liste, defaut: def, restreint: avecListe };
 }
 document.getElementById('cli-podActif').addEventListener('change', podClientMaj);
 document.getElementById('cli-podEmails').addEventListener('input', podClientMaj);
@@ -5602,6 +5634,9 @@ document.getElementById('btnSaveClientFiche').addEventListener('click', async fu
   var podL = podEmailsLire(), podOn = document.getElementById('cli-podActif').checked;
   if(podOn && !podL.ok.length){ msg.textContent = '⚠ Envoi du POD activé : saisis au moins une adresse e-mail valide'; msg.style.color='var(--danger)'; return; }
   if(podOn || podL.ok.length) c.podMail = { actif: podOn, type: document.getElementById('cli-podType').value || 'sans_photos_lien', emails: podL.ok }; else delete c.podMail;
+  var prL = prestaClientLire();
+  if(prL.possibles.length) c.prestationsPossibles = prL.possibles; else delete c.prestationsPossibles;
+  if(prL.defaut && (!prL.possibles.length || prL.possibles.indexOf(prL.defaut) >= 0)) c.prestationDefaut = prL.defaut; else delete c.prestationDefaut;
   await saveBase();
   if(state.isAdmin){ await chargerLiensClients(); if(liensClients[c.code]) await ecrireLienClient(c, {}); }   // le lien du client porte les réglages lus par la fiche en ligne
   renderClientsList();
@@ -9087,6 +9122,12 @@ async function renderBLPanel(idx, contremarqueNom, forceOpen, cmId){
       '<div class="field"><label>Date impérative</label><input type="date" id="blDateImp-'+idx+'"></div></div>'+
       '<div class="field"><label>Heure impérative <span style="font-weight:400;color:var(--ink-soft);">(facultative)</span></label><input type="time" id="blHeureImp-'+idx+'"></div>'+
       '<label style="display:flex;align-items:center;gap:6px;font-weight:400;margin-bottom:10px;"><input type="checkbox" id="blEstImp-'+idx+'" style="width:17px;height:17px;">Date impérative (à respecter)</label>'+
+      (function(){
+        var cls = []; enStock.forEach(function(h){ var c = clientPourBL(h.clientCode, h.client); if(c && cls.indexOf(c) < 0) cls.push(c); });
+        var pp = prestaPourClients(cls);
+        return '<div class="field"><label>Type de prestation'+(pp.restreint ? ' <span style="font-weight:400;color:var(--ink-soft);">(prestations prévues pour '+escapeHtml(cls.map(function(c){ return c.nomEntreprise || c.nom || c.code; }).join(', '))+')</span>' : '')+'</label><select id="blPresta-'+idx+'"><option value="">— non précisé —</option>'+
+          pp.liste.map(function(t){ return '<option value="'+escapeHtml(t.code)+'"'+(t.code === pp.defaut ? ' selected' : '')+'>'+escapeHtml(t.code+' — '+t.libelle)+(t.code === pp.defaut ? ' (défaut)' : '')+'</option>'; }).join('')+'</select></div>';
+      })()+
       '<div style="display:flex;gap:18px;margin-bottom:10px;">'+
         '<label style="display:flex;align-items:center;gap:6px;font-weight:400;margin:0;"><input type="checkbox" id="blReprise-'+idx+'" style="width:17px;height:17px;">Reprise</label>'+
         '<label style="display:flex;align-items:center;gap:6px;font-weight:400;margin:0;"><input type="checkbox" id="blMontage-'+idx+'" style="width:17px;height:17px;">Montage</label>'+
@@ -9175,6 +9216,7 @@ async function renderBLPanel(idx, contremarqueNom, forceOpen, cmId){
         dateImperative: document.getElementById('blDateImp-'+idx).value,
         estImperative: document.getElementById('blEstImp-'+idx).checked,
         heureImperative: (document.getElementById('blHeureImp-'+idx) || {}).value || '',
+        prestation: (document.getElementById('blPresta-'+idx) || {}).value || '',
         reprise: document.getElementById('blReprise-'+idx).checked,
         montage: document.getElementById('blMontage-'+idx).checked,
         instructions: document.getElementById('blInstr-'+idx).value.trim(),
@@ -10284,7 +10326,7 @@ async function createBonLivraison(contremarque, selection, dateInfo, cmId){
     depotCode: state.currentAgencyCode||'', depotNom: (ag&&ag.name)||'',
     poidsTotal: poidsTotal, nbColisTotal: nbColisTotal,
     dateLivraisonPrevue: dateInfo.dateSouhaitee||dateInfo.dateImperative||'', dateSouhaitee: dateInfo.dateSouhaitee||'', dateImperative: dateInfo.dateImperative||'', estImperative: !!dateInfo.estImperative, heureImperative: dateInfo.heureImperative||'', creneauSouhaite: '',
-    reprise: !!dateInfo.reprise, montage: !!dateInfo.montage, instructions: dateInfo.instructions||'',
+    reprise: !!dateInfo.reprise, montage: !!dateInfo.montage, instructions: dateInfo.instructions||'', prestation: dateInfo.prestation||'',
     contraintes: { etage: cmProfile.etage||'', ascenseur: !!cmProfile.ascenseur, accesDifficile: false, contactSurPlace: '', siteAPreciser: !!cmProfile.accesAutre, typeSite: '' }, optionsRetenues: optionsRetenuesDe(cmProfile),
     volume: '', natureMarchandise: '', emailDestinataire: cmProfile.mail||'',
     rdv: { date:'', creneauDebut:'', creneauFin:'', prisPar:'', dateHeurePrise:'', observations:'' },
@@ -17495,7 +17537,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0217';
+var APP_VERSION = '2026.0218';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){

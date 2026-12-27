@@ -689,7 +689,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0120';
+var APP_VERSION = '2026.0121';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -1463,7 +1463,7 @@ function renderBLManagePanel(numero, boxId){
   html += '<div class="field"><label>Email destinataire</label><input type="email" id="bl-email-'+numero+'" value="'+escapeHtml(b.emailDestinataire||'')+'"></div>';
   var prDef = prestaDefautClient(b), prCode = b.prestation || (prDef && prDef.code) || '';
   html += '<div class="field"><label>Type de prestation de livraison</label><select id="bl-presta-'+numero+'" style="width:100%;padding:10px 11px;border:1px solid var(--line-strong);border-radius:9px;font-size:15px;background:#fff;"><option value="">— non précisé —</option>'+
-    prestaTypes(state.base.prestationTypes).filter(function(t){ return t.actif !== false || t.code === prCode; }).map(function(t){ return '<option value="'+escapeHtml(t.code)+'"'+(t.code === prCode ? ' selected' : '')+'>'+escapeHtml(t.code+' — '+t.libelle)+(prDef && prDef.code === t.code ? ' (défaut du client)' : '')+'</option>'; }).join('')+'</select>'+
+    prestaTypes(state.base.prestationTypes).filter(function(t){ var cl = factClientDuBL(b), L = cl && Array.isArray(cl.prestationsPossibles) && cl.prestationsPossibles.length ? cl.prestationsPossibles : null; return t.code === prCode || (L ? L.indexOf(t.code) >= 0 : t.actif !== false); }).map(function(t){ return '<option value="'+escapeHtml(t.code)+'"'+(t.code === prCode ? ' selected' : '')+'>'+escapeHtml(t.code+' — '+t.libelle)+(prDef && prDef.code === t.code ? ' (défaut du client)' : '')+'</option>'; }).join('')+'</select>'+
     '<div class="hint" id="bl-presta-info-'+numero+'" style="font-size:12px;margin-top:3px;">'+prestaInfoBL(b, prCode)+'</div></div>';
   html += '<div style="display:flex;gap:18px;margin-bottom:10px;">'+
     '<label style="display:flex;align-items:center;gap:6px;font-weight:400;margin:0;"><input type="checkbox" id="bl-reprise-'+numero+'" '+(b.reprise?'checked':'')+' style="width:17px;height:17px;">Reprise</label>'+
