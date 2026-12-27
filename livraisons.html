@@ -689,7 +689,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0123';
+var APP_VERSION = '2026.0124';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -1492,7 +1492,7 @@ function renderBLManagePanel(numero, boxId){
   html += '<div id="bl-actions-'+numero+'" style="margin-top:14px;"></div>';
 
   box.innerHTML = html;
-  try{ var prT0 = prestaTrouver(state.base.prestationTypes, prCode); if(prestaAdresseClient(prT0) && b.adresseSource !== 'client') blAdresseSelonPresta(b, numero, prT0); }catch(e){ console.error('adresse MAG', e); }   // prestation magasin (choisie ou par défaut du client) : adresse du client proposée, enregistrée avec le BL
+  try{ var prT0 = prestaTrouver(state.base.prestationTypes, prCode); var prM0 = prestaAdresseMode(prT0); if(prM0 !== 'contremarque' && b.adresseSource !== prM0) blAdresseSelonPresta(b, numero, prT0); }catch(e){ console.error('adresse MAG', e); }   // prestation magasin (choisie ou par défaut du client) : adresse du client proposée, enregistrée avec le BL
   Array.prototype.forEach.call(box.querySelectorAll('.blv-seg .blv-btn'), function(bt){ bt.addEventListener('click', function(){ blChoisirVue(numero, bt.getAttribute('data-vue'), box); }); });
   majTempsPanneauBL(numero);
   retourBrouillons[numero] = null;
@@ -1504,11 +1504,11 @@ function renderBLManagePanel(numero, boxId){
 
   document.getElementById('bl-savectrl-'+numero).addEventListener('click', async function(){
     var bCur = state.bons.find(function(x){ return x.numero===numero; });
-    var prSel = document.getElementById('bl-presta-'+numero), prMag = prestaAdresseClient(prestaTrouver(state.base.prestationTypes, prSel ? prSel.value : ''));
+    var prSel = document.getElementById('bl-presta-'+numero), prMode = prestaAdresseMode(prestaTrouver(state.base.prestationTypes, prSel ? prSel.value : '')), prMag = prMode === 'client', prAutre = prMode !== 'contremarque', prSrcAvant = bCur.adresseSource === 'client' || bCur.adresseSource === 'depot';
     var patch = {
       contremarqueAdresse: {
         adresse1: document.getElementById('bl-adresse1-'+numero).value.trim(),
-        adresse2: (prMag && adresseClientBL(factClientDuBL(bCur))) ? adresseClientBL(factClientDuBL(bCur)).adresse2 : (bCur.adresseSource === 'client' && !prMag && bCur.adresseContremarque ? (bCur.adresseContremarque.adresse2||'') : ((bCur.contremarqueAdresse&&bCur.contremarqueAdresse.adresse2)||'')),
+        adresse2: (prMag && adresseClientBL(factClientDuBL(bCur))) ? adresseClientBL(factClientDuBL(bCur)).adresse2 : ((prMode === 'depot' && adresseDepotBL()) ? adresseDepotBL().adresse2 : (prSrcAvant && !prAutre && bCur.adresseContremarque ? (bCur.adresseContremarque.adresse2||'') : ((bCur.contremarqueAdresse&&bCur.contremarqueAdresse.adresse2)||''))),
         cp: document.getElementById('bl-cp-'+numero).value.trim(),
         ville: document.getElementById('bl-ville-'+numero).value.trim(),
         tel1: document.getElementById('bl-tel1-'+numero).value.trim(),
@@ -1533,8 +1533,8 @@ function renderBLManagePanel(numero, boxId){
       reprise: document.getElementById('bl-reprise-'+numero).checked,
       montage: document.getElementById('bl-montage-'+numero).checked,
       prestation: document.getElementById('bl-presta-'+numero).value,
-      adresseSource: prMag ? 'client' : 'contremarque',
-      adresseContremarque: prMag ? (bCur.adresseSource === 'client' ? (bCur.adresseContremarque || null) : (bCur.contremarqueAdresse || null)) : (bCur.adresseContremarque || null),
+      adresseSource: prMode,
+      adresseContremarque: prAutre ? (prSrcAvant ? (bCur.adresseContremarque || null) : (bCur.contremarqueAdresse || null)) : (bCur.adresseContremarque || null),
       tempsMontage: Math.max(0, parseInt(document.getElementById('bl-tmont-'+numero).value, 10) || 0),
       instructions: document.getElementById('bl-instr-'+numero).value.trim()
     };
@@ -3604,7 +3604,22 @@ var PRESTA_TYPES_DEFAUT = [
 ];
 function prestaTypes(liste){ return Array.isArray(liste) && liste.length ? liste : PRESTA_TYPES_DEFAUT; }
 // prestation livrée à l'adresse du client (dépôt au magasin) : case « Adresse client » du type, ou MAG / libellé « magasin » si elle n'est pas réglée
-function prestaAdresseClient(t){ return !!t && (t.adresseClient === true || (t.adresseClient === undefined && (t.code === 'MAG' || /magasin/i.test(t.libelle || '')))); }
+// adresse du BL selon la prestation : 'client' (dépôt au magasin), 'depot' (emporté dépôt) ou 'contremarque' (par défaut)
+function prestaAdresseMode(t){
+  if(!t) return 'contremarque';
+  if(t.adresseBL === 'client' || t.adresseBL === 'depot' || t.adresseBL === 'contremarque') return t.adresseBL;
+  if(t.adresseClient === true) return 'client';
+  if(t.adresseClient === false) return 'contremarque';
+  if(t.code === 'MAG' || /magasin/i.test(t.libelle || '')) return 'client';
+  if(t.code === 'EMP' || /emport/i.test(t.libelle || '')) return 'depot';
+  return 'contremarque';
+}
+function prestaAdresseClient(t){ return prestaAdresseMode(t) === 'client'; }
+function adresseDepotBL(){
+  var a = (state.agenciesList || []).find(function(x){ return x.code === state.currentAgencyCode; }) || {};
+  if(!(a.adresse1 || a.cp || a.ville)) return null;
+  return { adresse1: a.adresse1 || '', adresse2: a.adresse2 || '', cp: a.cp || '', ville: a.ville || '', tel1: a.telephone || a.tel || '', tel2: '', nom: a.name || a.code || 'Dépôt' };
+}
 
 function prestaTrouver(liste, code){ return code ? prestaTypes(liste).find(function(t){ return t.code === code; }) || null : null; }
 function prestaLibelle(liste, code){ var t = prestaTrouver(liste, code); return t ? t.code+' — '+t.libelle : (code || ''); }
@@ -3681,15 +3696,15 @@ var blAdrMemo = {};
 function blAdresseSelonPresta(b, numero, t){
   var ids = ['adresse1', 'cp', 'ville', 'tel1', 'tel2'], lire = function(){ var o = {}; ids.forEach(function(k){ var e = document.getElementById('bl-'+k+'-'+numero); o[k] = e ? e.value : ''; }); return o; };
   var ecrire = function(o){ ids.forEach(function(k){ var e = document.getElementById('bl-'+k+'-'+numero); if(e){ e.value = o[k] || ''; e.dispatchEvent(new Event('input', { bubbles: true })); } }); };
-  var info = document.getElementById('bl-presta-info-'+numero);
-  if(prestaAdresseClient(t)){
-    var cl = factClientDuBL(b), a = adresseClientBL(cl);
-    if(!a){ if(info) info.innerHTML += '<br><span style="color:#c0392b;font-weight:600;">⚠ Adresse du client introuvable : complète la fiche client (Clients › Fiche client détaillée).</span>'; return; }
-    if(!blAdrMemo[numero]) blAdrMemo[numero] = lire();
+  var info = document.getElementById('bl-presta-info-'+numero), mode = prestaAdresseMode(t);
+  if(mode === 'client' || mode === 'depot'){
+    var cl = mode === 'client' ? factClientDuBL(b) : null, a = mode === 'client' ? adresseClientBL(cl) : adresseDepotBL();
+    if(!a){ if(info) info.innerHTML += '<br><span style="color:#c0392b;font-weight:600;">⚠ '+(mode === 'client' ? 'Adresse du client introuvable : complète la fiche client (Clients › Fiche client détaillée).' : 'Adresse du dépôt introuvable : complète-la dans Paramètres › Sièges / Dépôts.')+'</span>'; return; }
+    if(!blAdrMemo[numero]) blAdrMemo[numero] = (b.adresseSource === 'client' || b.adresseSource === 'depot') && b.adresseContremarque ? b.adresseContremarque : lire();
     ecrire(a);
-    if(info) info.innerHTML += '<br><span style="color:var(--accent);font-weight:600;">📍 Livré au magasin : adresse de '+escapeHtml(cl.nomEntreprise || cl.nom || cl.code)+'.</span>';
+    if(info) info.innerHTML += '<br><span style="color:var(--accent);font-weight:600;">📍 '+(mode === 'client' ? 'Livré au magasin : adresse de '+escapeHtml(cl.nomEntreprise || cl.nom || cl.code) : 'Emporté dépôt : adresse du dépôt '+escapeHtml(a.nom))+'.</span>';
   } else {
-    var avant = blAdrMemo[numero] || (b.adresseSource === 'client' && b.adresseContremarque ? b.adresseContremarque : null);
+    var avant = blAdrMemo[numero] || ((b.adresseSource === 'client' || b.adresseSource === 'depot') && b.adresseContremarque ? b.adresseContremarque : null);
     if(avant){ ecrire(avant); delete blAdrMemo[numero]; if(info) info.innerHTML += '<br><span style="color:var(--ink-soft);">Adresse de la contremarque remise.</span>'; }
   }
 }
@@ -4167,7 +4182,7 @@ function generateBLPdf(b){
   var colGap = 8, colW = (contentW - colGap) / 2, xL = marginX, xR = marginX + colW + colGap;
   var yL = y, yR = y;
   doc.setFont('helvetica','bold'); doc.setFontSize(11);
-  doc.text(adrCliBL ? (isEmporte ? 'Client — retrait au dépôt' : 'Destinataire : client (dépôt au magasin)') : (isEmporte ? 'Contremarque — retrait au dépôt' : 'Destinataire (contremarque)'), xL, yL); yL += 6;
+  doc.text(b.adresseSource === 'depot' && !adrCliBL ? 'Emporté dépôt — retrait au dépôt' : adrCliBL ? (isEmporte ? 'Client — retrait au dépôt' : 'Destinataire : client (dépôt au magasin)') : (isEmporte ? 'Contremarque — retrait au dépôt' : 'Destinataire (contremarque)'), xL, yL); yL += 6;
   doc.text(isEmporte ? 'Retrait' : 'Conditions de livraison', xR, yR); yR += 6;
 
   doc.setFont('helvetica','bold'); doc.setFontSize(10);

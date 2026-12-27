@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Gestion dépôt STLS</title>
-<meta name="app-version" content="2026.0220">
+<meta name="app-version" content="2026.0221">
 <script>
 // Ancienne étiquette (QR = lien « ?r=R000123 ») scannée avec l'appareil photo : rien de l'application n'est affiché,
 // on passe la main à STLS LOG, qui exige un compte du réseau pour lire l'étiquette.
@@ -10337,10 +10337,14 @@ async function createBonLivraison(contremarque, selection, dateInfo, cmId){
     tourneeId: '',
     type: 'livraison', createdAt: new Date().toISOString()
   };
-  if(prestaAdresseClient(prestaTrouver(state.base.prestationTypes, bl.prestation))){   // dépôt au magasin : livré à l'adresse du client
+  var modeAdr = prestaAdresseMode(prestaTrouver(state.base.prestationTypes, bl.prestation));
+  if(modeAdr === 'client'){   // dépôt au magasin : livré à l'adresse du client
     var cliM = null; commandesSnapshot.some(function(c){ cliM = clientPourBL('', c.client); return !!cliM; });
     var adrM = adresseClientBL(cliM);
     if(adrM){ bl.adresseContremarque = bl.contremarqueAdresse; bl.contremarqueAdresse = adrM; bl.adresseSource = 'client'; bl.clientNom = cliM.nomEntreprise || cliM.nom || cliM.code || ''; }
+  } else if(modeAdr === 'depot'){   // emporté dépôt : adresse du dépôt
+    var adrD = adresseDepotBL();
+    if(adrD){ bl.adresseContremarque = bl.contremarqueAdresse; delete adrD.nom; bl.contremarqueAdresse = adrD; bl.adresseSource = 'depot'; }
   }
   bl.statut = controlerBL(bl).complet ? 'complet' : 'incomplet';
   try{ var msgPlanif = await planifCompleterBL(bl); if(msgPlanif) banner(msgPlanif); }catch(e){ console.error('planification → nouveau BL', e); }   // RDV accepté : le BL reprend la tournée prévue
@@ -16617,7 +16621,22 @@ var PRESTA_TYPES_DEFAUT = [
 ];
 function prestaTypes(liste){ return Array.isArray(liste) && liste.length ? liste : PRESTA_TYPES_DEFAUT; }
 // prestation livrée à l'adresse du client (dépôt au magasin) : case « Adresse client » du type, ou MAG / libellé « magasin » si elle n'est pas réglée
-function prestaAdresseClient(t){ return !!t && (t.adresseClient === true || (t.adresseClient === undefined && (t.code === 'MAG' || /magasin/i.test(t.libelle || '')))); }
+// adresse du BL selon la prestation : 'client' (dépôt au magasin), 'depot' (emporté dépôt) ou 'contremarque' (par défaut)
+function prestaAdresseMode(t){
+  if(!t) return 'contremarque';
+  if(t.adresseBL === 'client' || t.adresseBL === 'depot' || t.adresseBL === 'contremarque') return t.adresseBL;
+  if(t.adresseClient === true) return 'client';
+  if(t.adresseClient === false) return 'contremarque';
+  if(t.code === 'MAG' || /magasin/i.test(t.libelle || '')) return 'client';
+  if(t.code === 'EMP' || /emport/i.test(t.libelle || '')) return 'depot';
+  return 'contremarque';
+}
+function prestaAdresseClient(t){ return prestaAdresseMode(t) === 'client'; }
+function adresseDepotBL(){
+  var a = (state.agenciesList || []).find(function(x){ return x.code === state.currentAgencyCode; }) || {};
+  if(!(a.adresse1 || a.cp || a.ville)) return null;
+  return { adresse1: a.adresse1 || '', adresse2: a.adresse2 || '', cp: a.cp || '', ville: a.ville || '', tel1: a.telephone || a.tel || '', tel2: '', nom: a.name || a.code || 'Dépôt' };
+}
 
 function prestaTrouver(liste, code){ return code ? prestaTypes(liste).find(function(t){ return t.code === code; }) || null : null; }
 function prestaLibelle(liste, code){ var t = prestaTrouver(liste, code); return t ? t.code+' — '+t.libelle : (code || ''); }
@@ -16665,33 +16684,34 @@ async function renderPrestaTypes(){
   var champ = 'padding:7px 9px;border:1px solid var(--line-strong);border-radius:8px;font-size:14px;background:#fff;font-family:inherit;';
   var utilises = {}; (state.base.clients || []).forEach(function(c){ if(c.prestationDefaut) utilises[c.prestationDefaut] = (utilises[c.prestationDefaut] || 0) + 1; });
   el.innerHTML = (admin ? '' : '<div class="hint" style="margin-bottom:10px;">Seul un administrateur peut modifier la liste.</div>')+
-    '<div style="display:grid;grid-template-columns:90px 1fr 70px 70px 80px 60px 40px;gap:6px 8px;font-size:12px;font-weight:600;color:var(--ink-soft);margin-bottom:4px;"><span>Code</span><span>Libellé</span><span>Personnes</span><span>Montage</span><span title="Le BL prend l\'adresse du client (dépôt au magasin)">Adresse client</span><span>Actif</span><span></span></div>'+
+    '<div style="display:grid;grid-template-columns:90px 1fr 70px 70px 130px 60px 40px;gap:6px 8px;font-size:12px;font-weight:600;color:var(--ink-soft);margin-bottom:4px;"><span>Code</span><span>Libellé</span><span>Personnes</span><span>Montage</span><span title="Adresse mise sur le BL quand cette prestation est choisie">Adresse du BL</span><span>Actif</span><span></span></div>'+
     prestaParam.map(function(t, i){
-      return '<div style="display:grid;grid-template-columns:90px 1fr 70px 70px 80px 60px 40px;gap:6px 8px;align-items:center;margin-bottom:6px;">'+
+      return '<div style="display:grid;grid-template-columns:90px 1fr 70px 70px 130px 60px 40px;gap:6px 8px;align-items:center;margin-bottom:6px;">'+
         '<input type="text" data-pty="code" data-i="'+i+'" value="'+escapeHtml(t.code||'')+'" maxlength="8" style="'+champ+'text-transform:uppercase;"'+dis+'>'+
         '<input type="text" data-pty="libelle" data-i="'+i+'" value="'+escapeHtml(t.libelle||'')+'" style="'+champ+'"'+dis+'>'+
         '<input type="number" min="1" max="6" data-pty="personnes" data-i="'+i+'" value="'+(t.personnes||'')+'" style="'+champ+'"'+dis+'>'+
         '<label style="display:flex;justify-content:center;margin:0;"><input type="checkbox" data-pty="montage" data-i="'+i+'"'+(t.montage ? ' checked' : '')+dis+'></label>'+
-        '<label style="display:flex;justify-content:center;margin:0;"><input type="checkbox" data-pty="adresseClient" data-i="'+i+'"'+(prestaAdresseClient(t) ? ' checked' : '')+dis+'></label>'+
+        (function(){ var md = prestaAdresseMode(t); return '<select data-pty="adresseBL" data-i="'+i+'" style="'+champ+'padding:6px 4px;"'+dis+'>'+[['contremarque','Contremarque'],['client','Client (magasin)'],['depot','Dépôt (emporté)']].map(function(o){ return '<option value="'+o[0]+'"'+(o[0] === md ? ' selected' : '')+'>'+o[1]+'</option>'; }).join('')+'</select>'; })()+
         '<label style="display:flex;justify-content:center;margin:0;"><input type="checkbox" data-pty="actif" data-i="'+i+'"'+(t.actif !== false ? ' checked' : '')+dis+'></label>'+
         (admin ? '<button type="button" class="btn ghost" data-pty-suppr="'+i+'" title="'+(utilises[t.code] ? 'Utilisé par '+utilises[t.code]+' client(s)' : 'Supprimer')+'" style="width:40px;padding:6px 0;">🗑</button>' : '<span></span>')+
       '</div>';
     }).join('')+
     (admin ? '<button type="button" class="btn ghost" id="btnPtyAjouter" style="width:auto;padding:7px 12px;">+ Ajouter un type</button>' : '')+
-    '<p class="hint" style="margin:10px 0 0;">« Montage » coche automatiquement la case Montage du BL. « Adresse client » : le BL prend l\'adresse du client (dépôt au magasin). Un type inactif n\'est plus proposé, mais reste lisible sur les BL qui l\'ont déjà.</p>'+
+    '<p class="hint" style="margin:10px 0 0;">« Montage » coche automatiquement la case Montage du BL. « Adresse du BL » : contremarque (par défaut), client (dépôt au magasin) ou dépôt (emporté dépôt). Un type inactif n\'est plus proposé, mais reste lisible sur les BL qui l\'ont déjà.</p>'+
     '<div id="prestaTypesMsg" style="margin-top:8px;font-size:12.5px;"></div>'+
     (admin ? '<div class="btn-row"><button type="button" class="btn ghost" id="btnPtyDefaut" style="width:100%;">Rétablir la liste par défaut</button><button type="button" class="btn accent" id="btnPtyEnregistrer" style="width:100%;">Enregistrer</button></div>' : '');
 }
 document.addEventListener('input', function(ev){
-  var k = prestaParam && ev.target.getAttribute && ev.target.getAttribute('data-pty'); if(!k || k === 'montage' || k === 'actif' || k === 'adresseClient') return;
+  var k = prestaParam && ev.target.getAttribute && ev.target.getAttribute('data-pty'); if(!k || k === 'montage' || k === 'actif' || k === 'adresseBL') return;
   var t = prestaParam[+ev.target.getAttribute('data-i')]; if(!t) return;
   if(k === 'code') t.code = ev.target.value.trim().toUpperCase();
   else if(k === 'personnes') t.personnes = parseInt(ev.target.value, 10) || null;
   else t[k] = ev.target.value;
 });
 document.addEventListener('change', function(ev){
-  var k = prestaParam && ev.target.getAttribute && ev.target.getAttribute('data-pty'); if(k !== 'montage' && k !== 'actif' && k !== 'adresseClient') return;
-  var t = prestaParam[+ev.target.getAttribute('data-i')]; if(t) t[k] = ev.target.checked;
+  var k = prestaParam && ev.target.getAttribute && ev.target.getAttribute('data-pty'); if(k !== 'montage' && k !== 'actif' && k !== 'adresseBL') return;
+  var t = prestaParam[+ev.target.getAttribute('data-i')]; if(!t) return;
+  if(k === 'adresseBL'){ t.adresseBL = ev.target.value; delete t.adresseClient; } else t[k] = ev.target.checked;
 });
 document.addEventListener('click', async function(ev){
   if(!prestaParam || !ev.target.closest) return;
@@ -17549,7 +17569,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0220';
+var APP_VERSION = '2026.0221';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){
