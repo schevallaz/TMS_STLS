@@ -689,7 +689,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0119';
+var APP_VERSION = '2026.0120';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -805,6 +805,15 @@ function bonDateLivraison(b){
   return r.date || b.dateSouhaitee || b.dateLivraisonPrevue || b.dateImperative || '';
 }
 // créneau à respecter : heure impérative (livraison à l'heure précise) sinon créneau du RDV → { deb, fin, txt, imperatif } (minutes) ou null
+// client (magasin) du BL : par code, sinon par nom ; son adresse sert au BL d'un emporté magasin
+function clientPourBL(code, nom){
+  var l = state.base.clients || [], n = String(nom||'').trim().toLowerCase();
+  return (code && l.find(function(c){ return c.code === code; })) || (n && l.find(function(c){ return [c.nomEntreprise, c.nom, c.code].some(function(v){ return String(v||'').trim().toLowerCase() === n; }); })) || null;
+}
+function adresseClientBL(c){
+  if(!c || !(c.adresse1 || c.cp || c.ville)) return null;
+  return { adresse1: c.adresse1||'', adresse2: c.adresse2||'', cp: c.cp||'', ville: c.ville||'', tel1: c.tel1||c.contactTel1||'', tel2: c.tel2||c.contactTel2||'' };
+}
 function blCreneauEffectif(b){
   if(!b) return null;
   var h = b.estImperative ? hhmmToMin(b.heureImperative) : null;
@@ -4088,6 +4097,9 @@ function generateBLPdf(b){
   var c = b.contraintes || {};
   var rdv = b.rdv || {};
   var isEmporte = b.type==='emporte';
+  // emporté magasin : adresse du client (magasin), y compris pour les BL créés avant
+  var cliBL = (isEmporte || b.adresseSource === 'client') ? clientPourBL((b.facturation||{}).clientCode, b.clientNom || ((b.commandes||[])[0]||{}).client) : null, adrCliBL = adresseClientBL(cliBL);
+  if(adrCliBL) adr = adrCliBL;
   var datePrevue = b.dateLivraisonPrevue || rdv.date || b.dateImperative || b.dateSouhaitee || '';
 
   // ----- en-tête -----
@@ -4126,17 +4138,18 @@ function generateBLPdf(b){
   var colGap = 8, colW = (contentW - colGap) / 2, xL = marginX, xR = marginX + colW + colGap;
   var yL = y, yR = y;
   doc.setFont('helvetica','bold'); doc.setFontSize(11);
-  doc.text(isEmporte ? 'Contremarque — retrait au dépôt' : 'Destinataire (contremarque)', xL, yL); yL += 6;
+  doc.text(adrCliBL ? 'Client — retrait au dépôt' : (isEmporte ? 'Contremarque — retrait au dépôt' : 'Destinataire (contremarque)'), xL, yL); yL += 6;
   doc.text(isEmporte ? 'Retrait' : 'Conditions de livraison', xR, yR); yR += 6;
 
   doc.setFont('helvetica','bold'); doc.setFontSize(10);
-  yL = wrap(b.contremarque||'—', xL, yL, colW, 5);
+  yL = wrap(adrCliBL ? (cliBL.nomEntreprise || cliBL.nom || cliBL.code) : (b.contremarque||'—'), xL, yL, colW, 5);
   doc.setFont('helvetica','normal');
+  if(adrCliBL && b.contremarque) yL = wrap('Contremarque : '+b.contremarque, xL, yL, colW, 5);
   if(adr.adresse1) yL = wrap(adr.adresse1, xL, yL, colW, 5);
   if(adr.adresse2) yL = wrap(adr.adresse2, xL, yL, colW, 5);
   if(adr.cp||adr.ville) yL = wrap([adr.cp,adr.ville].filter(Boolean).join(' '), xL, yL, colW, 5);
   if(adr.tel1) yL = wrap('Tél : '+adr.tel1+(adr.tel2?' / '+adr.tel2:''), xL, yL, colW, 5);
-  if(b.emailDestinataire) yL = wrap('Email : '+b.emailDestinataire, xL, yL, colW, 5);
+  if(adrCliBL ? cliBL.contactMail : b.emailDestinataire) yL = wrap('Email : '+(adrCliBL ? cliBL.contactMail : b.emailDestinataire), xL, yL, colW, 5);
 
   var hasCond = false;
   if(rdv.date){

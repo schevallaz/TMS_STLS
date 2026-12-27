@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Gestion dépôt STLS</title>
-<meta name="app-version" content="2026.0216">
+<meta name="app-version" content="2026.0217">
 <script>
 // Ancienne étiquette (QR = lien « ?r=R000123 ») scannée avec l'appareil photo : rien de l'application n'est affiché,
 // on passe la main à STLS LOG, qui exige un compte du réseau pour lire l'étiquette.
@@ -8341,6 +8341,16 @@ async function validerSortieBP(numero, zone){
   return { ok:true };
 }
 
+// client (magasin) du BL : par code, sinon par nom ; son adresse sert au BL d'un emporté magasin
+function clientPourBL(code, nom){
+  var l = state.base.clients || [], n = String(nom||'').trim().toLowerCase();
+  return (code && l.find(function(c){ return c.code === code; })) || (n && l.find(function(c){ return [c.nomEntreprise, c.nom, c.code].some(function(v){ return String(v||'').trim().toLowerCase() === n; }); })) || null;
+}
+function adresseClientBL(c){
+  if(!c || !(c.adresse1 || c.cp || c.ville)) return null;
+  return { adresse1: c.adresse1||'', adresse2: c.adresse2||'', cp: c.cp||'', ville: c.ville||'', tel1: c.tel1||c.contactTel1||'', tel2: c.tel2||c.contactTel2||'' };
+}
+function estEmporteMagasin(bp){ var lib = String(bp.destinationLibelle || libelleDestination(bp.destination) || ''); return bp.destination === 'emporte' || (/emport/i.test(lib) && /magasin/i.test(lib)); }
 // ---------- BL Emporté : la marchandise retirée par le client au dépôt est facturée comme une livraison ----------
 // Créé à la validation de la sortie d'un BP « Emporté client » (ou après coup pour un emporté déjà sorti) : type 'emporte',
 // statut « livré » à la date de la sortie ; il apparaît dans Livraisons › Commandes Emporté et dans la préparation de la facturation.
@@ -8355,21 +8365,25 @@ async function createBonLivraisonEmporteFromBP(numero){
   var numeroBL; try{ numeroBL = await nextBLNumero(); }catch(e){ return { erreur:true, motif:e.message }; }
   var transfert = await transfererArticles(selections, { type:'bp', id:numero }, { type:'bl', id:numeroBL });
   if(!transfert.ok) return { erreur:true, conflits: transfert.conflits||[], motif: transfert.erreur||'articles non transférés' };
-  var poidsTotal = 0, nbColisTotal = 0, commandes = [], clientCode = '';
+  var poidsTotal = 0, nbColisTotal = 0, commandes = [], clientCode = '', clientNom = '';
   for(var i=0;i<bp.lignes.length;i++){
     var l = bp.lignes[i], rec = await getReceptionRecord(l.commandeId), d = rec ? rec.data : {};
     poidsTotal += l.poids||0; nbColisTotal += l.colis||0;
     if(!clientCode && d.clientCode) clientCode = d.clientCode;
+    if(!clientNom && d.client) clientNom = d.client;
     commandes.push({ id:l.commandeId, labelNumber:l.labelNumber, client:d.client||bp.contremarque, fournisseur:l.fournisseur, poids:l.poids, colis:l.colis, partiel:l.partiel, emplacement:l.emplacement, receivedAt:d.receivedAt||'' });   // date de réception : stockage facturé au-delà de la franchise
     if(rec){ var idx = state.historyIndex.findIndex(function(x){ return x.id===l.commandeId; }); if(idx>=0) state.historyIndex[idx] = recordToIndexEntry(rec); }
   }
   var cmProfile = (state.base.contremarques||[]).find(function(c){ return c.id===bp.contremarqueId; }) || {};
   var ag = (state.agenciesList||[]).find(function(a){ return a.code===state.currentAgencyCode; });
   var sv = bp.sortieValidee || {}, leSortie = sv.le || new Date().toISOString(), jour = String(leSortie).slice(0, 10);
+  var cliE = clientPourBL(clientCode, clientNom), adrCli = adresseClientBL(cliE);   // emporté magasin : adresse du client sur le BL
+  if(cliE && !clientCode) clientCode = cliE.code || '';
   var bl = {
     numero: numeroBL, type: 'emporte', statut: 'livre', contremarque: bp.contremarque, contremarqueId: bp.contremarqueId||'',
     commandeIds: bp.lignes.map(function(l){ return l.commandeId; }), commandes: commandes,
-    contremarqueAdresse: { adresse1: cmProfile.adresse1||'', adresse2: cmProfile.adresse2||'', cp: cmProfile.cp||'', ville: cmProfile.ville||'', tel1: cmProfile.tel1||'', tel2: cmProfile.tel2||'' },
+    contremarqueAdresse: adrCli || { adresse1: cmProfile.adresse1||'', adresse2: cmProfile.adresse2||'', cp: cmProfile.cp||'', ville: cmProfile.ville||'', tel1: cmProfile.tel1||'', tel2: cmProfile.tel2||'' },
+    adresseSource: adrCli ? 'client' : 'contremarque', clientNom: cliE ? (cliE.nomEntreprise || cliE.nom || cliE.code || '') : clientNom,
     depotCode: state.currentAgencyCode||'', depotNom: (ag&&ag.name)||'', poidsTotal: poidsTotal, nbColisTotal: nbColisTotal,
     dateLivraisonPrevue: jour, dateSouhaitee: jour, dateImperative: '', estImperative: false, creneauSouhaite: '',
     reprise: false, montage: false, instructions: '', contraintes: {}, optionsRetenues: [], volume: '', natureMarchandise: '', emailDestinataire: cmProfile.mail||'',
@@ -8431,8 +8445,10 @@ async function createBonLivraisonFromBP(numero, dateInfo){
     poidsTotal += l.poids; nbColisTotal += l.colis;
     commandesSnapshot.push({ id:l.commandeId, labelNumber:l.labelNumber, client:bp.contremarque, fournisseur:l.fournisseur, poids:l.poids, colis:l.colis, partiel:l.partiel, emplacement:l.emplacement });
   });
+  var cliCodeU = '', cliNomU = '';
   for(var i=0;i<bp.lignes.length;i++){
     var recU = await getReceptionRecord(bp.lignes[i].commandeId);
+    if(recU && recU.data){ if(!cliCodeU && recU.data.clientCode) cliCodeU = recU.data.clientCode; if(!cliNomU && recU.data.client) cliNomU = recU.data.client; }
     if(recU){ var idx = state.historyIndex.findIndex(function(x){ return x.id===bp.lignes[i].commandeId; }); if(idx>=0) state.historyIndex[idx] = recordToIndexEntry(recU); }
   }
   var cmProfile = (state.base.contremarques||[]).find(function(c){ return c.id===bp.contremarqueId; }) || {};
@@ -8450,6 +8466,10 @@ async function createBonLivraisonFromBP(numero, dateInfo){
     validationExploitant: { valide:false, par:'', le:'' }, tourneeId: '', bpOrigine: numero,
     type: 'livraison', createdAt: new Date().toISOString()
   };
+  if(estEmporteMagasin(bp)){   // destination « Emporté magasin » : le BL porte l'adresse du client (magasin)
+    var cliU = clientPourBL(cliCodeU, cliNomU), adrU = adresseClientBL(cliU);
+    if(adrU){ bl.contremarqueAdresse = adrU; bl.adresseSource = 'client'; bl.clientNom = cliU.nomEntreprise || cliU.nom || cliU.code || ''; if(cliU.contactMail) bl.emailDestinataire = cliU.contactMail; if(cliU.code) bl.facturation = { clientCode: cliU.code, mode: 'standard' }; bl.contraintes = {}; bl.optionsRetenues = []; }
+  }
   bl.statut = controlerBL(bl).complet ? 'complet' : 'incomplet';
   try{ var msgPlanif = await planifCompleterBL(bl); if(msgPlanif) banner(msgPlanif); }catch(e){ console.error('planification → BL du BP', e); }   // RDV accepté : le BL reprend la tournée prévue
   if(fsReady()){ try{ await blColRef.doc(numeroBL).set(bl); await bpColRef.doc(numero).set({ blNumero:numeroBL }, { merge:true }); }catch(e){ console.error('Firestore createBonLivraisonFromBP error', e); } }
@@ -17475,7 +17495,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0216';
+var APP_VERSION = '2026.0217';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){
