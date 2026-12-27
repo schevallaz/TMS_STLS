@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Gestion dépôt STLS</title>
-<meta name="app-version" content="2026.0215">
+<meta name="app-version" content="2026.0216">
 <script>
 // Ancienne étiquette (QR = lien « ?r=R000123 ») scannée avec l'appareil photo : rien de l'application n'est affiché,
 // on passe la main à STLS LOG, qui exige un compte du réseau pour lire l'étiquette.
@@ -8442,7 +8442,7 @@ async function createBonLivraisonFromBP(numero, dateInfo){
     contremarqueAdresse: { adresse1: cmProfile.adresse1||'', adresse2: cmProfile.adresse2||'', cp: cmProfile.cp||'', ville: cmProfile.ville||'', tel1: cmProfile.tel1||'', tel2: cmProfile.tel2||'' },
     depotCode: state.currentAgencyCode||'', depotNom: (ag&&ag.name)||'',
     poidsTotal: poidsTotal, nbColisTotal: nbColisTotal,
-    dateLivraisonPrevue: dateInfo.dateSouhaitee||dateInfo.dateImperative||'', dateSouhaitee: dateInfo.dateSouhaitee||'', dateImperative: dateInfo.dateImperative||'', estImperative: !!dateInfo.estImperative, creneauSouhaite: '',
+    dateLivraisonPrevue: dateInfo.dateSouhaitee||dateInfo.dateImperative||'', dateSouhaitee: dateInfo.dateSouhaitee||'', dateImperative: dateInfo.dateImperative||'', estImperative: !!dateInfo.estImperative, heureImperative: dateInfo.heureImperative||'', creneauSouhaite: '',
     reprise: !!dateInfo.reprise, montage: !!dateInfo.montage, instructions: dateInfo.instructions||'',
     contraintes: { etage: cmProfile.etage||'', ascenseur: !!cmProfile.ascenseur, accesDifficile: false, contactSurPlace: '', siteAPreciser: !!cmProfile.accesAutre, typeSite: '' }, optionsRetenues: optionsRetenuesDe(cmProfile),
     volume: '', natureMarchandise: '', emailDestinataire: cmProfile.mail||'',
@@ -9065,6 +9065,7 @@ async function renderBLPanel(idx, contremarqueNom, forceOpen, cmId){
       '<div class="hint" style="margin:-6px 0 10px;">Le poids et le nombre de colis ne sont enregistrés que pour la réception entière — cette estimation répartit à parts égales entre les articles sélectionnés. Corrige-la si besoin avant de créer le BL.</div>';
     html += '<div class="row2"><div class="field"><label>Date souhaitée</label><input type="date" id="blDateSouh-'+idx+'"></div>'+
       '<div class="field"><label>Date impérative</label><input type="date" id="blDateImp-'+idx+'"></div></div>'+
+      '<div class="field"><label>Heure impérative <span style="font-weight:400;color:var(--ink-soft);">(facultative)</span></label><input type="time" id="blHeureImp-'+idx+'"></div>'+
       '<label style="display:flex;align-items:center;gap:6px;font-weight:400;margin-bottom:10px;"><input type="checkbox" id="blEstImp-'+idx+'" style="width:17px;height:17px;">Date impérative (à respecter)</label>'+
       '<div style="display:flex;gap:18px;margin-bottom:10px;">'+
         '<label style="display:flex;align-items:center;gap:6px;font-weight:400;margin:0;"><input type="checkbox" id="blReprise-'+idx+'" style="width:17px;height:17px;">Reprise</label>'+
@@ -9153,6 +9154,7 @@ async function renderBLPanel(idx, contremarqueNom, forceOpen, cmId){
         dateSouhaitee: document.getElementById('blDateSouh-'+idx).value,
         dateImperative: document.getElementById('blDateImp-'+idx).value,
         estImperative: document.getElementById('blEstImp-'+idx).checked,
+        heureImperative: (document.getElementById('blHeureImp-'+idx) || {}).value || '',
         reprise: document.getElementById('blReprise-'+idx).checked,
         montage: document.getElementById('blMontage-'+idx).checked,
         instructions: document.getElementById('blInstr-'+idx).value.trim(),
@@ -10261,7 +10263,7 @@ async function createBonLivraison(contremarque, selection, dateInfo, cmId){
     contremarqueAdresse: { adresse1: cmProfile.adresse1||'', adresse2: cmProfile.adresse2||'', cp: cmProfile.cp||'', ville: cmProfile.ville||'', tel1: cmProfile.tel1||'', tel2: cmProfile.tel2||'' },
     depotCode: state.currentAgencyCode||'', depotNom: (ag&&ag.name)||'',
     poidsTotal: poidsTotal, nbColisTotal: nbColisTotal,
-    dateLivraisonPrevue: dateInfo.dateSouhaitee||dateInfo.dateImperative||'', dateSouhaitee: dateInfo.dateSouhaitee||'', dateImperative: dateInfo.dateImperative||'', estImperative: !!dateInfo.estImperative, creneauSouhaite: '',
+    dateLivraisonPrevue: dateInfo.dateSouhaitee||dateInfo.dateImperative||'', dateSouhaitee: dateInfo.dateSouhaitee||'', dateImperative: dateInfo.dateImperative||'', estImperative: !!dateInfo.estImperative, heureImperative: dateInfo.heureImperative||'', creneauSouhaite: '',
     reprise: !!dateInfo.reprise, montage: !!dateInfo.montage, instructions: dateInfo.instructions||'',
     contraintes: { etage: cmProfile.etage||'', ascenseur: !!cmProfile.ascenseur, accesDifficile: false, contactSurPlace: '', siteAPreciser: !!cmProfile.accesAutre, typeSite: '' }, optionsRetenues: optionsRetenuesDe(cmProfile),
     volume: '', natureMarchandise: '', emailDestinataire: cmProfile.mail||'',
@@ -14005,6 +14007,7 @@ function blEditeurHtml(b){
     }).join('')+
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 10px;margin-top:6px;">'+
       '<div>'+f('Date souhaitée', 'ble-ds', b.dateSouhaitee, 'date')+'</div><div>'+f('Date impérative', 'ble-di', b.dateImperative, 'date')+'</div>'+
+      '<div></div><div>'+f('Heure impérative', 'ble-hi', b.heureImperative||'', 'time')+'</div>'+
       '<div style="grid-column:1/-1;">'+f('Adresse', 'ble-a1', adr.adresse1)+f('Complément d\'adresse', 'ble-a2', adr.adresse2)+'</div>'+
       '<div>'+f('Code postal', 'ble-cp', adr.cp)+'</div><div>'+f('Ville', 'ble-ville', adr.ville)+'</div>'+
       '<div>'+f('Téléphone 1', 'ble-t1', adr.tel1, 'tel')+'</div><div>'+f('Téléphone 2', 'ble-t2', adr.tel2, 'tel')+'</div>'+
@@ -14032,9 +14035,9 @@ async function blEnregistrer(num, card){
   }
   b = blDetails[num];
   // 2) champs du BL
-  var avant = { dateSouhaitee:b.dateSouhaitee||'', dateImperative:b.dateImperative||'', estImperative:!!b.estImperative, adresse:JSON.stringify(b.contremarqueAdresse||{}), instructions:b.instructions||'', reprise:!!b.reprise, montage:!!b.montage, nbColisTotal:b.nbColisTotal||0 };
+  var avant = { dateSouhaitee:b.dateSouhaitee||'', dateImperative:b.dateImperative||'', estImperative:!!b.estImperative, heureImperative:b.heureImperative||'', adresse:JSON.stringify(b.contremarqueAdresse||{}), instructions:b.instructions||'', reprise:!!b.reprise, montage:!!b.montage, nbColisTotal:b.nbColisTotal||0 };
   var adr = Object.assign({}, b.contremarqueAdresse||{}, { adresse1:v('ble-a1'), adresse2:v('ble-a2'), cp:v('ble-cp'), ville:v('ble-ville'), tel1:v('ble-t1'), tel2:v('ble-t2') });
-  var patch = { dateSouhaitee:v('ble-ds'), dateImperative:v('ble-di'), estImperative:card.querySelector('.ble-imp').checked && !!v('ble-di'), contremarqueAdresse:adr,
+  var patch = { dateSouhaitee:v('ble-ds'), dateImperative:v('ble-di'), estImperative:card.querySelector('.ble-imp').checked && !!v('ble-di'), heureImperative:(card.querySelector('.ble-imp').checked && v('ble-di')) ? (v('ble-hi')||'') : '', contremarqueAdresse:adr,
     instructions:card.querySelector('.ble-instr').value.trim(), reprise:card.querySelector('.ble-rep').checked, montage:card.querySelector('.ble-mont').checked, nbColisTotal:parseFloat(v('ble-colis'))||0 };
   patch.dateLivraisonPrevue = patch.estImperative ? patch.dateImperative : (patch.dateSouhaitee || patch.dateImperative || '');
   var changes = Object.keys(avant).filter(function(c){ return c==='adresse' ? JSON.stringify(adr)!==avant.adresse : String(patch[c])!==String(avant[c]); });
@@ -17472,7 +17475,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0215';
+var APP_VERSION = '2026.0216';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){

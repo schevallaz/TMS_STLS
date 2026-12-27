@@ -321,6 +321,7 @@
         </div>
         <div id="rdvpCorps"></div>
       </div>
+      <div class="card" id="rdvPanierCard" style="display:none;"></div>
     </div>
   </section>
 
@@ -688,7 +689,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0118';
+var APP_VERSION = '2026.0119';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -802,6 +803,15 @@ function bonDateLivraison(b){
   var r = b.rdv || {};
   if(b.estImperative && b.dateImperative) return b.dateImperative;
   return r.date || b.dateSouhaitee || b.dateLivraisonPrevue || b.dateImperative || '';
+}
+// créneau à respecter : heure impérative (livraison à l'heure précise) sinon créneau du RDV → { deb, fin, txt, imperatif } (minutes) ou null
+function blCreneauEffectif(b){
+  if(!b) return null;
+  var h = b.estImperative ? hhmmToMin(b.heureImperative) : null;
+  if(b.heureImperative && h !== null) return { deb: h, fin: h, txt: '⏰ '+b.heureImperative+' impératif', imperatif: true };
+  var r = b.rdv || {}, d = hhmmToMin(r.creneauDebut), f = hhmmToMin(r.creneauFin);
+  if(d === null && f === null) return null;
+  return { deb: d, fin: f, txt: (r.creneauDebut||'')+(r.creneauFin ? '–'+r.creneauFin : ''), imperatif: false };
 }
 function hhmmToMin(s){
   var m = /^(\d{1,2}):(\d{2})$/.exec(String(s||''));
@@ -1405,7 +1415,7 @@ function renderBLManagePanel(numero, boxId){
 
   var html = '';
   if(b.estImperative){
-    html += '<div class="hint" style="background:#fdecea;border:1px solid #c0392b;border-radius:8px;padding:8px 10px;margin-bottom:10px;color:#c0392b;font-weight:700;">🔴 LIVRAISON IMPÉRATIVE — Date : '+(b.dateImperative?fmtDate(b.dateImperative):'à fixer')+'</div>';
+    html += '<div class="hint" style="background:#fdecea;border:1px solid #c0392b;border-radius:8px;padding:8px 10px;margin-bottom:10px;color:#c0392b;font-weight:700;">🔴 LIVRAISON IMPÉRATIVE — Date : '+(b.dateImperative?fmtDate(b.dateImperative):'à fixer')+(b.heureImperative ? ' à '+escapeHtml(b.heureImperative) : '')+'</div>';
   }
   html += '<div class="hint" style="margin-bottom:10px;">Statut actuel : <strong style="color:'+statutInfo.color+';">'+statutInfo.icon+' '+statutInfo.label+'</strong></div>';
   if(b.type==='collecte' && (b.numeroCommandeEnlevement || b.disponibleLe)){
@@ -1425,6 +1435,7 @@ function renderBLManagePanel(numero, boxId){
     '<div class="field"><label>Téléphone 2</label><input type="text" id="bl-tel2-'+numero+'" value="'+escapeHtml(adr.tel2||'')+'"></div></div>';
   html += '<div class="row2"><div class="field"><label>Date souhaitée</label><input type="date" id="bl-dateSouh-'+numero+'" value="'+(b.dateSouhaitee||'')+'"></div>'+
     '<div class="field"><label>Date impérative</label><input type="date" id="bl-dateImp-'+numero+'" value="'+(b.dateImperative||'')+'"></div></div>';
+  html += '<div class="field"><label>Heure impérative <span style="font-weight:400;color:var(--ink-soft);">(facultative : livraison à cette heure précise)</span></label><input type="time" id="bl-heureImp-'+numero+'" value="'+escapeHtml(b.heureImperative||'')+'"></div>';
   html += '<label style="display:flex;align-items:center;gap:6px;font-weight:400;margin-bottom:10px;"><input type="checkbox" id="bl-estImp-'+numero+'" '+(b.estImperative?'checked':'')+' style="width:17px;height:17px;">Date impérative (à respecter, ne jamais déplacer silencieusement)</label>';
   html += '<div class="field"><label>Créneau souhaité</label><input type="text" id="bl-creneau-'+numero+'" value="'+escapeHtml(b.creneauSouhaite||'')+'" placeholder="ex. 14:00-16:00"></div>';
   html += '<div class="row2"><div class="field"><label>Étage</label><input type="text" id="bl-etage-'+numero+'" value="'+escapeHtml(c.etage||'')+'"></div>'+
@@ -1491,6 +1502,7 @@ function renderBLManagePanel(numero, boxId){
       dateSouhaitee: document.getElementById('bl-dateSouh-'+numero).value,
       dateImperative: document.getElementById('bl-dateImp-'+numero).value,
       estImperative: document.getElementById('bl-estImp-'+numero).checked,
+      heureImperative: (document.getElementById('bl-heureImp-'+numero) || {}).value || '',
       creneauSouhaite: document.getElementById('bl-creneau-'+numero).value.trim(),
       contraintes: {
         etage: document.getElementById('bl-etage-'+numero).value.trim(),
@@ -5116,7 +5128,9 @@ function rdvPrisElements(){
     var t = 0; try{ t = tempsBL(b).total; }catch(e){}
     var secteur = ''; try{ var an = analyseCompatibilite(b), c0 = an.compatibles && an.compatibles[0]; secteur = c0 ? (c0.id || (c0.t && c0.t.id) || '') : ''; }catch(e){}
     var cp = String((b.contremarqueAdresse||{}).cp || '');
-    l.push({ kind: 'bl', date: d, b: b, poids: +b.poidsTotal || 0, colis: +b.nbColisTotal || 0, minutes: t, secteur: secteur || (cp ? 'Dépt '+cp.slice(0, 2) : 'Sans CP'), creneau: (b.rdv && b.rdv.creneauDebut) ? b.rdv.creneauDebut+(b.rdv.creneauFin ? '-'+b.rdv.creneauFin : '') : (b.creneauSouhaite || '') });
+    var ce = blCreneauEffectif(b), rdvOk = !!(b.rdv && b.rdv.date);
+    var etat = b.estImperative ? (rdvOk || b.heureImperative ? 'imp_rdv' : 'imp_sans_rdv') : (rdvOk ? 'rdv' : 'prevu');
+    l.push({ kind: 'bl', date: d, b: b, poids: +b.poidsTotal || 0, colis: +b.nbColisTotal || 0, minutes: t, secteur: secteur || (cp ? 'Dépt '+cp.slice(0, 2) : 'Sans CP'), creneau: ce ? ce.txt.replace('⏰ ', '') : (b.creneauSouhaite || ''), etat: etat, ce: ce });
   });
   (state.collectes||[]).forEach(function(c){
     if(c.destination === 'livraison_directe' || !c.dateCollecte || !collecteEnCours(c)) return;
@@ -5139,14 +5153,19 @@ function renderRdvPris(){
   var jf = function(j){ var d = new Date(j+'T00:00:00'); return ['dim.','lun.','mar.','mer.','jeu.','ven.','sam.'][d.getDay()]+' '+d.getDate()+'/'+(d.getMonth()+1); };
   var h = '';
   if(retard.length) h += '<div style="padding:8px 12px;border-radius:10px;background:#fdecea;color:#c0392b;font-weight:600;margin-bottom:10px;">⚠ '+retard.length+' RDV passé(s) sans tournée : à replanifier.</div>';
+  var impSansDate = state.bons.filter(function(b){ return b.estImperative && !b.dateImperative && ['livre','retourne','annule'].indexOf(b.statut) < 0 && b.type !== 'emporte'; });
+  if(impSansDate.length) h += '<div style="padding:8px 12px;border-radius:10px;background:#fff1e0;color:#a35200;font-weight:600;margin-bottom:10px;">🟠 '+impSansDate.length+' livraison(s) impérative(s) sans date : '+impSansDate.slice(0, 6).map(function(b){ return 'BL '+escapeHtml(b.numero); }).join(', ')+(impSansDate.length > 6 ? '…' : '')+'</div>';
+  h += '<div style="display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--ink-soft);margin-bottom:8px;"><span>🟢 RDV confirmé</span><span>🟠 Date impérative (RDV non confirmé : non bloquant pour les tournées)</span><span>⏰ Heure impérative</span><span>⚪ Date prévue, RDV à prendre</span></div>';
   h += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;">'+jours.map(function(j){
     var L = parJour[j], kg = L.reduce(function(s, x){ return s + x.poids; }, 0), co = L.reduce(function(s, x){ return s + x.colis; }, 0), mn = L.reduce(function(s, x){ return s + x.minutes; }, 0);
     var cap = capJour(j), nbl = L.filter(function(x){ return x.kind === 'bl'; }).length, nen = L.length - nbl, pc = Math.round(100 * mn / (cap || maxMin)), we = [0, 6].indexOf(new Date(j+'T00:00:00').getDay()) >= 0;
     var coul = pc > 85 ? '#c0392b' : pc > 60 ? '#e8792e' : '#1e8e3e', sel = rdvPris.jour === j;
+    var nimp = L.filter(function(x){ return x.kind === 'bl' && x.b.estImperative; }).length, nimpS = L.filter(function(x){ return x.etat === 'imp_sans_rdv'; }).length;
     var sect = {}; L.forEach(function(x){ sect[x.secteur] = (sect[x.secteur]||0) + 1; });
     return '<button type="button" class="rdvp-jour" data-j="'+j+'" style="text-align:left;border:'+(sel ? '2px solid var(--accent)' : '1px solid var(--line)')+';border-radius:12px;padding:10px;background:'+(we ? '#f6f6f3' : '#fff')+';cursor:pointer;font:inherit;color:inherit;">'+
       '<div style="display:flex;justify-content:space-between;align-items:baseline;"><strong style="'+(j === auj ? 'color:var(--accent);' : '')+'">'+jf(j)+(j === auj ? ' · auj.' : '')+'</strong><span style="font-size:20px;font-weight:900;color:'+(L.length ? 'var(--ink)' : '#bbb')+';">'+L.length+'</span></div>'+
       '<div style="font-size:11.5px;color:var(--ink-soft);">'+nbl+' livraison(s)'+(nen ? ' · '+nen+' enlèvement(s)' : '')+'</div>'+
+      (nimp ? '<div style="font-size:11.5px;color:#d9730d;font-weight:700;">🟠 '+nimp+' impérative(s)'+(nimpS ? ' · '+nimpS+' sans RDV' : '')+'</div>' : '')+
       '<div style="height:7px;border-radius:4px;background:#eee;margin:7px 0 5px;overflow:hidden;"><div style="height:100%;width:'+Math.min(100, pc)+'%;background:'+coul+';"></div></div>'+
       '<div style="font-size:12px;">'+Math.round(kg)+' kg · '+co+' colis</div><div style="font-size:12px;">⏱ '+(mn ? fmtMinutes(mn) : '—')+(cap ? ' <span style="color:var(--ink-soft);">/ '+fmtMinutes(cap)+' · '+pc+' %</span>' : '')+'</div>'+
       (Object.keys(sect).length ? '<div style="font-size:11px;color:var(--ink-soft);margin-top:4px;">'+Object.keys(sect).sort(function(a, b){ return sect[b] - sect[a]; }).slice(0, 3).map(function(k){ return escapeHtml(k)+' '+sect[k]; }).join(' · ')+'</div>' : '')+
@@ -5157,20 +5176,260 @@ function renderRdvPris(){
     var L = parJour[jSel].slice().sort(function(a, b){ return String(a.creneau||'99').localeCompare(String(b.creneau||'99')); }), sect = {};
     L.forEach(function(x){ (sect[x.secteur] = sect[x.secteur] || []).push(x); });
     h += '<div style="margin-top:14px;"><h3 style="font-size:15px;margin:0 0 8px;">'+escapeHtml(new Date(jSel+'T00:00:00').toLocaleDateString('fr-FR', { weekday:'long', day:'numeric', month:'long' }))+' · '+L.length+' RDV</h3>'+
+      (L.some(function(x){ return x.kind === 'bl'; }) ? '<button type="button" class="btn accent" id="rdvpPanierBtn" style="width:auto;margin:0 0 10px;">🧺 Panier du jour : carte, optimisation et plages horaires</button>' : '')+
       (L.length ? Object.keys(sect).sort().map(function(k){
         var S = sect[k], kg = S.reduce(function(s, x){ return s + x.poids; }, 0), mn = S.reduce(function(s, x){ return s + x.minutes; }, 0);
         return '<div style="border:1px solid var(--line);border-radius:12px;margin-bottom:8px;overflow:hidden;"><div style="background:#f4f6f4;padding:7px 12px;font-weight:700;font-size:13.5px;">🗺️ '+escapeHtml(k)+' <span style="font-weight:400;color:var(--ink-soft);">· '+S.length+' RDV · '+Math.round(kg)+' kg · ⏱ '+(mn ? fmtMinutes(mn) : '—')+'</span></div>'+
           S.map(function(x){
             if(x.kind === 'enl'){ var c = x.c, sa = c.sourceAdresse || {}; return '<div style="padding:8px 12px;border-top:1px solid var(--line);font-size:13.5px;">🏗️ <strong>'+escapeHtml(x.creneau || '—')+'</strong> · Enlèvement '+escapeHtml(c.numero)+' chez <strong>'+escapeHtml(c.sourceNom||'')+'</strong> · '+escapeHtml([sa.cp, sa.ville].filter(Boolean).join(' '))+' · '+x.poids+' kg</div>'; }
             var b = x.b, a = b.contremarqueAdresse || {}, st = BL_STATUTS[b.statut] || {}, inst = b.affectation && b.affectation.instanceId ? (state.instances||[]).find(function(i){ return i.id === b.affectation.instanceId; }) : null;
-            return '<div style="padding:8px 12px;border-top:1px solid var(--line);font-size:13.5px;">🕒 <strong>'+escapeHtml(x.creneau || '—')+'</strong> · BL '+escapeHtml(b.numero)+' · <strong>'+escapeHtml(b.contremarque||'')+'</strong> · '+escapeHtml([a.adresse1, a.cp, a.ville].filter(Boolean).join(' '))+
+            return '<div style="padding:8px 12px;border-top:1px solid var(--line);font-size:13.5px;border-left:4px solid '+rdvEtatCouleur(x.etat)+';'+(b.estImperative ? 'background:#fff8ef;' : '')+'">'+rdvEtatBadge(x)+' 🕒 <strong>'+escapeHtml(x.creneau || '—')+'</strong> · BL '+escapeHtml(b.numero)+' · <strong>'+escapeHtml(b.contremarque||'')+'</strong> · '+escapeHtml([a.adresse1, a.cp, a.ville].filter(Boolean).join(' '))+
               '<div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">'+escapeHtml([...new Set((b.commandes||[]).map(function(c){ return c.client; }).filter(Boolean))].join(', '))+' · '+Math.round(x.poids)+' kg · '+x.colis+' colis · ⏱ '+(x.minutes ? fmtMinutes(x.minutes) : '—')+' · <span style="color:'+(st.color||'#666')+';">'+escapeHtml((st.icon||'')+' '+(st.label||b.statut))+'</span>'+(inst ? ' · 🚛 '+escapeHtml(inst.tourneeId) : '')+'</div></div>';
           }).join('')+'</div>';
       }).join('') : '<div class="empty">Aucun RDV ce jour-là.</div>')+'</div>';
   } else h += '<p class="hint" style="margin:12px 0 0;">Clique sur un jour pour voir le détail des RDV, par secteur.</p>';
   el.innerHTML = h;
   Array.prototype.forEach.call(el.querySelectorAll('.rdvp-jour'), function(b){ b.addEventListener('click', function(){ var j = b.getAttribute('data-j'); rdvPris.jour = rdvPris.jour === j ? null : j; renderRdvPris(); }); });
+  var pb = document.getElementById('rdvpPanierBtn'); if(pb) pb.addEventListener('click', function(){ rdvPanierOuvrir(jSel); });
+  if(rdvPanier.jour && rdvPanier.jour !== jSel) rdvPanierFermer();
   rdvMajCompteurs();
+}
+function rdvEtatCouleur(e){ return e === 'imp_sans_rdv' || e === 'imp_rdv' ? '#e8792e' : e === 'rdv' ? '#1e8e3e' : '#c9c9c2'; }
+function rdvEtatBadge(x){
+  var b = x.b, h = '';
+  if(x.etat === 'imp_sans_rdv') h = '<span style="color:#d9730d;font-weight:700;" title="La date impérative suffit pour mettre le BL en tournée">🟠 Impérative · RDV non confirmé</span>';
+  else if(x.etat === 'imp_rdv') h = '<span style="color:#d9730d;font-weight:700;">🟠 Impérative'+(b.rdv && b.rdv.date ? ' · RDV confirmé' : '')+'</span>';
+  else if(x.etat === 'rdv') h = '<span style="color:#1e8e3e;font-weight:700;">🟢 RDV confirmé</span>';
+  else h = '<span style="color:#888;font-weight:700;">⚪ RDV à prendre</span>';
+  return h;
+}
+
+// --- Panier du jour : positions à livrer le jour J, carte, ordre optimisé et plages horaires à donner aux clients ---
+// Par secteur (tournée compatible) : départ agence → ordre qui respecte les heures impératives et les créneaux déjà donnés → retour agence.
+var rdvPanier = { jour: null, largeur: 120, mode: 'secteur', departs: {}, coords: {}, agence: null, res: null, calc: false, map: null, saisie: {} };
+function rdvPanierFermer(){ rdvPanier.jour = null; rdvPanier.res = null; var c = document.getElementById('rdvPanierCard'); if(c){ c.style.display = 'none'; c.innerHTML = ''; } if(rdvPanier.map){ try{ rdvPanier.map.remove(); }catch(e){} rdvPanier.map = null; } }
+function rdvPanierPositions(j){ return rdvPrisElements().filter(function(x){ return x.kind === 'bl' && x.date === j; }); }
+function rdvPanierGroupes(j){
+  var g = {};
+  rdvPanierPositions(j).forEach(function(x){ var k = rdvPanier.mode === 'tout' ? 'Toutes les positions' : x.secteur; (g[k] = g[k] || []).push(x); });
+  return Object.keys(g).sort().map(function(k){
+    var t = (state.tournees||[]).find(function(tt){ return tt.id === k; });
+    var dep = rdvPanier.departs[k] || (t && t.heureDebut) || '08:00';
+    return { cle: k, libelle: t ? 'Tournée '+k+(t.heureDebut ? ' ('+t.heureDebut+(t.heureFin ? '–'+t.heureFin : '')+')' : '') : k, depart: dep, positions: g[k] };
+  });
+}
+function rdvPanierOuvrir(j){
+  if(!j) return;
+  if(rdvPanier.jour !== j){ rdvPanier.res = null; rdvPanier.saisie = {}; }
+  rdvPanier.jour = j; rdvPanierRendre();
+  var c = document.getElementById('rdvPanierCard'); if(c) c.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  rdvPanierGeocoder();
+}
+function rdvPanierCleAdr(b){ var a = b.contremarqueAdresse || {}; return [a.adresse1, a.cp, a.ville].filter(Boolean).join(' ').toLowerCase(); }
+async function rdvPanierAgence(){
+  if(rdvPanier.agence) return rdvPanier.agence;
+  var ag = frAgence();
+  if(typeof ag.lat === 'number' && typeof ag.lon === 'number') return (rdvPanier.agence = { lat: ag.lat, lon: ag.lon });
+  try{ var p = await lapGeocoder(ag.adresse1, ag.cp, ag.ville); if(p) rdvPanier.agence = { lat: p.lat, lon: p.lon }; }catch(e){}
+  return rdvPanier.agence;
+}
+async function rdvPanierCoord(b){
+  var k = rdvPanierCleAdr(b); if(!k) return null;
+  if(rdvPanier.coords[k] !== undefined) return rdvPanier.coords[k];
+  var a = b.contremarqueAdresse || {}, p = null;
+  try{ p = await lapGeocoder(a.adresse1, a.cp, a.ville); }catch(e){}
+  if(!p && (a.cp || a.ville)){ try{ p = await lapGeocoder('', a.cp, a.ville); }catch(e){} }
+  rdvPanier.coords[k] = p ? { lat: p.lat, lon: p.lon } : null;
+  return rdvPanier.coords[k];
+}
+async function rdvPanierGeocoder(){
+  var j = rdvPanier.jour; await rdvPanierAgence();
+  var L = rdvPanierPositions(j);
+  for(var i = 0; i < L.length; i++){ await rdvPanierCoord(L[i].b); if(rdvPanier.jour !== j) return; }
+  rdvPanierRendre();
+}
+// ordre optimisé : insertion au moindre coût puis déplacements unitaires ; un retard sur une heure impérative ou un créneau donné coûte très cher
+// stops : [{ i (index matrice, 0 = agence), service (min), deb, fin (min ou null) }] ; dur : matrice en secondes ; dep : départ (min)
+function rdvPlanifier(stops, dur, dep){
+  function evaluer(o){
+    var t = dep, pos = 0, retard = 0, etas = [];
+    o.forEach(function(s){ t += (dur[pos][s.i] || 0) / 60; if(s.deb != null && t < s.deb) t = s.deb; etas.push(t); if(s.fin != null && t > s.fin + 0.5) retard += t - s.fin; t += s.service; pos = s.i; });
+    var fin = t + (dur[pos][0] || 0) / 60;
+    return { cout: fin - dep + retard * 60, etas: etas, retard: retard, fin: fin };
+  }
+  var fixes = stops.filter(function(s){ return s.deb != null || s.fin != null; }).sort(function(a, b){ return (a.deb != null ? a.deb : a.fin) - (b.deb != null ? b.deb : b.fin); });
+  var libres = stops.filter(function(s){ return s.deb == null && s.fin == null; }).sort(function(a, b){ return (dur[0][b.i] || 0) - (dur[0][a.i] || 0); });
+  var o = fixes.slice();
+  function meilleurePlace(o, s){ var best = null; for(var p = 0; p <= o.length; p++){ var e = o.slice(0, p).concat([s], o.slice(p)), c = evaluer(e).cout; if(!best || c < best.c - 1e-9) best = { c: c, o: e }; } return best; }
+  libres.forEach(function(s){ o = meilleurePlace(o, s).o; });
+  var mieux = true, tours = 0;
+  while(mieux && tours++ < 40){
+    mieux = false;
+    for(var k = 0; k < o.length; k++){
+      var sans = o.slice(0, k).concat(o.slice(k + 1)), m = meilleurePlace(sans, o[k]);
+      if(m.c < evaluer(o).cout - 0.5){ o = m.o; mieux = true; }
+    }
+  }
+  var r = evaluer(o); r.ordre = o; return r;
+}
+// plage proposée au client autour de l'heure d'arrivée estimée (pas de 30 min)
+function rdvPlageAutour(eta, largeur, dep){
+  var deb = Math.floor((eta - largeur / 2) / 30) * 30; if(dep != null && deb < Math.floor(dep / 30) * 30) deb = Math.floor(dep / 30) * 30;
+  return { deb: frHeureMin(deb), fin: frHeureMin(deb + largeur) };
+}
+function rdvHav(a, b){ var R = 6371, dl = (b.lat - a.lat) * Math.PI / 180, dn = (b.lon - a.lon) * Math.PI / 180, x = Math.sin(dl/2)*Math.sin(dl/2) + Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dn/2)*Math.sin(dn/2); return 2 * R * Math.asin(Math.sqrt(x)); }
+async function rdvPanierOptimiser(btn){
+  var j = rdvPanier.jour; if(!j) return;
+  if(btn){ btn.disabled = true; btn.textContent = 'Calcul…'; }
+  rdvPanier.calc = true;
+  try{
+    var ag = await rdvPanierAgence(); if(!ag) throw new Error('adresse de l\'agence introuvable (Gestion Dépôt › Paramètres › agences)');
+    var res = { groupes: [], sansCoord: [], le: new Date().toISOString() };
+    var groupes = rdvPanierGroupes(j);
+    for(var gi = 0; gi < groupes.length; gi++){
+      var G = groupes[gi], pts = [ag], stops = [];
+      for(var i = 0; i < G.positions.length; i++){
+        var x = G.positions[i], c = await rdvPanierCoord(x.b);
+        if(!c){ res.sansCoord.push(x.b.numero); continue; }
+        var ce = x.ce, svc = x.minutes > 0 ? x.minutes : 20;
+        stops.push({ i: pts.length, x: x, service: svc, deb: ce ? ce.deb : null, fin: ce ? (ce.fin != null ? ce.fin : null) : null });
+        pts.push(c);
+      }
+      if(!stops.length) continue;
+      var dur = null, source = 'route';
+      try{
+        var rep = await lapDelai(fetch('https://router.project-osrm.org/table/v1/driving/'+pts.map(function(p){ return p.lon+','+p.lat; }).join(';')+'?annotations=duration'), 20000), jj = await rep.json();
+        if(rep.ok && jj.durations) dur = jj.durations;
+      }catch(e){}
+      if(!dur){ source = 'vol'; dur = pts.map(function(a){ return pts.map(function(b){ return rdvHav(a, b) * 1.3 / 55 * 3600; }); }); }   // repli : distance × 1,3 à 55 km/h
+      var dep = hhmmToMin(G.depart) || 480, r = rdvPlanifier(stops, dur, dep);
+      res.groupes.push({ cle: G.cle, libelle: G.libelle, depart: G.depart, source: source, fin: r.fin, retard: r.retard, coords: [ag].concat(r.ordre.map(function(s){ return pts[s.i]; })),
+        lignes: r.ordre.map(function(s, n){ return { numero: s.x.b.numero, eta: r.etas[n], deb: s.deb, fin: s.fin, retard: s.fin != null && r.etas[n] > s.fin + 0.5 }; }) });
+    }
+    if(rdvPanier.jour !== j) return;
+    rdvPanier.res = res; rdvPanier.saisie = {};
+  }catch(e){ console.error('panier du jour', e); banner('⚠ Optimisation impossible : '+((e && e.message) || 'erreur')); }
+  rdvPanier.calc = false; rdvPanierRendre();
+}
+function rdvPanierPlage(l){
+  var b = state.bons.find(function(x){ return x.numero === l.numero; }), ce = blCreneauEffectif(b);
+  if(ce && ce.imperatif) return { deb: b.heureImperative, fin: b.heureImperative, fixe: 'imperatif' };
+  if(ce) return { deb: (b.rdv||{}).creneauDebut || '', fin: (b.rdv||{}).creneauFin || '', fixe: 'donne' };
+  var g = rdvPanier.saisie[l.numero]; if(g) return { deb: g.deb, fin: g.fin, fixe: '' };
+  var gr = (rdvPanier.res.groupes || []).find(function(G){ return G.lignes.indexOf(l) >= 0; });
+  var p = rdvPlageAutour(l.eta, rdvPanier.largeur, gr ? hhmmToMin(gr.depart) : null); return { deb: p.deb, fin: p.fin, fixe: '' };
+}
+async function rdvPanierDonner(numero, deb, fin){
+  var b = state.bons.find(function(x){ return x.numero === numero; }), j = rdvPanier.jour; if(!b || !j) return false;
+  if(!deb || !fin || deb > fin){ banner('Plage horaire incomplète pour le BL '+numero); return false; }
+  var rdv = Object.assign({}, b.rdv || {}, { date: j, creneauDebut: deb, creneauFin: fin, prisPar: (b.rdv && b.rdv.prisPar) || currentIdentity(), dateHeurePrise: new Date().toISOString(), source: 'panier' });
+  var patch = { rdv: rdv };
+  if(!b.estImperative){ patch.dateLivraisonPrevue = j; if(!b.dateSouhaitee) patch.dateSouhaitee = j; }
+  if(['a_prendre_rdv', 'rdv_en_cours', 'incomplet', 'complet'].indexOf(b.statut) >= 0) patch.statut = controlerBL(Object.assign({}, b, patch)).complet ? 'a_valider_exploitant' : 'incomplet';
+  await saveBonPatch(numero, patch);
+  return true;
+}
+function rdvPanierMessage(b, p){
+  var j = new Date(rdvPanier.jour+'T00:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  return 'Bonjour, votre livraison STLS'+(b.contremarque ? ' ('+b.contremarque+')' : '')+' est prévue le '+j+(p.fixe === 'imperatif' ? ' à '+p.deb : ' entre '+p.deb+' et '+p.fin)+'. Merci de nous prévenir en cas d\'empêchement. STLS';
+}
+function rdvPanierRendre(){
+  var card = document.getElementById('rdvPanierCard'), j = rdvPanier.jour; if(!card) return;
+  if(!j){ card.style.display = 'none'; return; }
+  card.style.display = 'block';
+  var groupes = rdvPanierGroupes(j), res = rdvPanier.res, nb = groupes.reduce(function(s, g){ return s + g.positions.length; }, 0);
+  var parNum = {}; rdvPanierPositions(j).forEach(function(x){ parNum[x.b.numero] = x; });
+  var couleurs = ['#1f6fd1', '#1e8e3e', '#7c3aed', '#c0392b', '#0f766e', '#b45309', '#be185d', '#475569'];
+  var h = '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;"><h2 style="margin:0;flex:1;">🧺 Panier du '+escapeHtml(new Date(j+'T00:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }))+' · '+nb+' position(s)</h2>'+
+    '<button type="button" class="btn ghost" id="rdvPanFermer" style="width:auto;">✕ Fermer</button></div>'+
+    '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px;">'+
+      '<div class="field" style="margin:0;"><label>Regrouper</label><select id="rdvPanMode"><option value="secteur"'+(rdvPanier.mode === 'secteur' ? ' selected' : '')+'>Par tournée / secteur (un camion chacun)</option><option value="tout"'+(rdvPanier.mode === 'tout' ? ' selected' : '')+'>Tout ensemble (un seul camion)</option></select></div>'+
+      '<div class="field" style="margin:0;"><label>Largeur de la plage client</label><select id="rdvPanLarg">'+[60, 90, 120, 180, 240].map(function(m){ return '<option value="'+m+'"'+(rdvPanier.largeur === m ? ' selected' : '')+'>'+fmtMinutes(m)+'</option>'; }).join('')+'</select></div>'+
+      '<button type="button" class="btn accent" id="rdvPanOpt" style="width:auto;"'+(rdvPanier.calc ? ' disabled' : '')+'>'+(rdvPanier.calc ? 'Calcul…' : (res ? '🔄 Recalculer l\'ordre' : '⚡ Optimiser l\'ordre'))+'</button>'+
+    '</div>'+
+    '<div id="rdvPanMap" style="height:340px;border-radius:12px;border:1px solid var(--line);margin-bottom:10px;background:#eef1ee;"></div>';
+  if(res && res.sansCoord.length) h += '<div class="sub" style="color:#c0392b;font-weight:600;margin-bottom:8px;">⚠ Adresse introuvable, hors optimisation : '+res.sansCoord.map(function(n){ return 'BL '+escapeHtml(n); }).join(', ')+'</div>';
+  groupes.forEach(function(G, gi){
+    var R = res && res.groupes.find(function(x){ return x.cle === G.cle; }), coul = couleurs[gi % couleurs.length];
+    h += '<div style="border:1px solid var(--line);border-left:5px solid '+coul+';border-radius:12px;margin-bottom:10px;overflow:hidden;">'+
+      '<div style="background:#f4f6f4;padding:8px 12px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;"><strong style="flex:1;">🚚 '+escapeHtml(G.libelle)+' · '+G.positions.length+' position(s)</strong>'+
+      '<label style="display:flex;align-items:center;gap:5px;font-weight:400;font-size:13px;margin:0;">Départ agence <input type="time" class="rdvpan-dep" data-g="'+escapeHtml(G.cle)+'" value="'+escapeHtml(G.depart)+'" style="padding:4px 6px;border:1px solid var(--line-strong);border-radius:7px;"></label>'+
+      (R ? '<span style="font-size:12.5px;color:var(--ink-soft);">retour ≈ '+frHeureMin(R.fin)+(R.source === 'vol' ? ' · temps estimés à vol d\'oiseau' : '')+'</span>' : '')+
+      (R && R.lignes.some(function(l){ return !rdvPanierPlage(l).fixe; }) ? '<button type="button" class="btn primary rdvpan-tous" data-g="'+escapeHtml(G.cle)+'" style="width:auto;padding:6px 10px;">✅ Donner toutes les plages</button>' : '')+
+      '</div>';
+    if(R && R.retard > 0.5) h += '<div class="sub" style="color:#c0392b;font-weight:700;padding:6px 12px;margin:0;">⚠ Heure impérative ou créneau donné impossible à tenir avec ce départ : avance le départ ou déplace une position.</div>';
+    var lignes = R ? R.lignes : G.positions.map(function(x){ return { numero: x.b.numero }; });
+    h += lignes.map(function(l, n){
+      var x = parNum[l.numero]; if(!x) return '';
+      var b = x.b, a = b.contremarqueAdresse || {}, p = R ? rdvPanierPlage(l) : null;
+      var ligne = '<div style="padding:8px 12px;border-top:1px solid var(--line);font-size:13.5px;display:flex;gap:8px;align-items:flex-start;border-left:4px solid '+rdvEtatCouleur(x.etat)+';">'+
+        '<span style="min-width:24px;height:24px;border-radius:12px;background:'+(R ? coul : '#aaa')+';color:#fff;font-size:12px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;">'+(R ? n + 1 : '·')+'</span>'+
+        '<div style="flex:1;min-width:0;"><div>'+rdvEtatBadge(x)+' · BL '+escapeHtml(b.numero)+' · <strong>'+escapeHtml(b.contremarque||'')+'</strong> · '+escapeHtml([a.cp, a.ville].filter(Boolean).join(' '))+'</div>'+
+        '<div style="font-size:12px;color:var(--ink-soft);">'+Math.round(x.poids)+' kg · '+x.colis+' colis · ⏱ '+(x.minutes ? fmtMinutes(x.minutes) : '20 min')+' sur place'+(a.tel1 ? ' · 📞 '+escapeHtml(a.tel1) : '')+(R ? ' · arrivée estimée <strong style="color:'+(l.retard ? '#c0392b' : 'var(--ink)')+';">'+frHeureMin(l.eta)+'</strong>'+(l.retard ? ' ⚠ en retard' : '') : '')+'</div>';
+      if(p){
+        if(p.fixe === 'imperatif') ligne += '<div style="font-size:12.5px;margin-top:4px;color:#c0392b;font-weight:700;">⏰ Heure impérative '+escapeHtml(p.deb)+' (fixe)</div>';
+        else if(p.fixe === 'donne') ligne += '<div style="font-size:12.5px;margin-top:4px;color:#1e8e3e;font-weight:700;">✔ Plage donnée : '+escapeHtml(p.deb+'–'+p.fin)+'</div>';
+        else ligne += '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:5px;font-size:12.5px;">Plage proposée <input type="time" class="rdvpan-deb" data-n="'+escapeHtml(b.numero)+'" value="'+p.deb+'" style="padding:3px 5px;border:1px solid var(--line-strong);border-radius:6px;"> – <input type="time" class="rdvpan-fin" data-n="'+escapeHtml(b.numero)+'" value="'+p.fin+'" style="padding:3px 5px;border:1px solid var(--line-strong);border-radius:6px;">'+
+          '<button type="button" class="btn primary rdvpan-donner" data-n="'+escapeHtml(b.numero)+'" style="width:auto;padding:4px 10px;">✅ Donner au client</button></div>';
+        ligne += '<button type="button" class="btn ghost rdvpan-copier" data-n="'+escapeHtml(b.numero)+'" style="width:auto;padding:3px 8px;margin-top:4px;font-size:12px;">📋 Copier le message client</button>';
+      }
+      return ligne+'</div></div>';
+    }).join('');
+    h += '</div>';
+  });
+  if(!res) h += '<p class="hint" style="margin:6px 0 0;">Clique sur « ⚡ Optimiser l\'ordre » : chaque camion part de l\'agence, passe par ses positions dans l\'ordre le plus court en respectant les heures impératives et les plages déjà données, puis une plage horaire est proposée pour chaque client.</p>';
+  card.innerHTML = h;
+  document.getElementById('rdvPanFermer').addEventListener('click', rdvPanierFermer);
+  document.getElementById('rdvPanMode').addEventListener('change', function(){ rdvPanier.mode = this.value; rdvPanier.res = null; rdvPanierRendre(); });
+  document.getElementById('rdvPanLarg').addEventListener('change', function(){ rdvPanier.largeur = parseInt(this.value, 10) || 120; rdvPanier.saisie = {}; rdvPanierRendre(); });
+  document.getElementById('rdvPanOpt').addEventListener('click', function(){ rdvPanierOptimiser(this); });
+  Array.prototype.forEach.call(card.querySelectorAll('.rdvpan-dep'), function(i){ i.addEventListener('change', function(){ rdvPanier.departs[i.getAttribute('data-g')] = i.value; if(rdvPanier.res) rdvPanierOptimiser(null); else rdvPanierRendre(); }); });
+  Array.prototype.forEach.call(card.querySelectorAll('.rdvpan-deb, .rdvpan-fin'), function(i){ i.addEventListener('change', function(){ var n = i.getAttribute('data-n'); rdvPanier.saisie[n] = { deb: card.querySelector('.rdvpan-deb[data-n="'+n+'"]').value, fin: card.querySelector('.rdvpan-fin[data-n="'+n+'"]').value }; }); });
+  Array.prototype.forEach.call(card.querySelectorAll('.rdvpan-donner'), function(bt){ bt.addEventListener('click', async function(){
+    var n = bt.getAttribute('data-n'), deb = card.querySelector('.rdvpan-deb[data-n="'+n+'"]').value, fin = card.querySelector('.rdvpan-fin[data-n="'+n+'"]').value;
+    bt.disabled = true; if(await rdvPanierDonner(n, deb, fin)){ banner('BL '+n+' : plage '+deb+'–'+fin+' donnée'); refreshAllBonLists(); } rdvPanierRendre();
+  }); });
+  Array.prototype.forEach.call(card.querySelectorAll('.rdvpan-tous'), function(bt){ bt.addEventListener('click', async function(){
+    var R = rdvPanier.res.groupes.find(function(x){ return x.cle === bt.getAttribute('data-g'); }); if(!R) return;
+    var aDonner = R.lignes.map(function(l){ return { l: l, p: rdvPanierPlage(l) }; }).filter(function(y){ return !y.p.fixe; });
+    if(!confirm('Enregistrer '+aDonner.length+' plage(s) horaire(s) comme RDV confirmés ?')) return;
+    bt.disabled = true; var ok = 0;
+    for(var i = 0; i < aDonner.length; i++){ if(await rdvPanierDonner(aDonner[i].l.numero, aDonner[i].p.deb, aDonner[i].p.fin)) ok++; }
+    banner(ok+' plage(s) donnée(s)'); refreshAllBonLists(); rdvPanierRendre();
+  }); });
+  Array.prototype.forEach.call(card.querySelectorAll('.rdvpan-copier'), function(bt){ bt.addEventListener('click', function(){
+    var n = bt.getAttribute('data-n'), b = state.bons.find(function(x){ return x.numero === n; }), l = { numero: n }, R = rdvPanier.res;
+    (R.groupes || []).forEach(function(G){ G.lignes.forEach(function(x){ if(x.numero === n) l = x; }); });
+    var p = rdvPanierPlage(l), deb = card.querySelector('.rdvpan-deb[data-n="'+n+'"]'), fin = card.querySelector('.rdvpan-fin[data-n="'+n+'"]');
+    if(deb && fin){ p = { deb: deb.value, fin: fin.value, fixe: '' }; }
+    var txt = rdvPanierMessage(b, p);
+    try{ navigator.clipboard.writeText(txt).then(function(){ banner('Message copié'); }, function(){ prompt('Message à copier :', txt); }); }catch(e){ prompt('Message à copier :', txt); }
+  }); });
+  rdvPanierCarte(groupes, couleurs);
+}
+async function rdvPanierCarte(groupes, couleurs){
+  try{ await frCharger('leaflet'); }catch(e){ var el0 = document.getElementById('rdvPanMap'); if(el0) el0.innerHTML = '<div class="empty">Carte indisponible</div>'; return; }
+  var el = document.getElementById('rdvPanMap'); if(!el || !window.L) return;
+  if(rdvPanier.map){ try{ rdvPanier.map.remove(); }catch(e){} }
+  var map = rdvPanier.map = L.map(el, { zoomControl: true });
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+  var bornes = [], res = rdvPanier.res, ag = rdvPanier.agence;
+  if(ag){ L.marker([ag.lat, ag.lon], { icon: L.divIcon({ className: '', html: '<div style="font-size:22px;line-height:22px;">🏠</div>', iconSize: [22, 22], iconAnchor: [11, 11] }) }).addTo(map).bindPopup('Agence'); bornes.push([ag.lat, ag.lon]); }
+  groupes.forEach(function(G, gi){
+    var coul = couleurs[gi % couleurs.length], R = res && res.groupes.find(function(x){ return x.cle === G.cle; });
+    var ordre = R ? R.lignes.map(function(l){ return l.numero; }) : G.positions.map(function(x){ return x.b.numero; });
+    var trace = ag ? [[ag.lat, ag.lon]] : [];
+    ordre.forEach(function(num, n){
+      var x = G.positions.find(function(y){ return y.b.numero === num; }); if(!x) return;
+      var c = rdvPanier.coords[rdvPanierCleAdr(x.b)]; if(!c) return;
+      var imp = x.b.estImperative, bord = imp ? '#e8792e' : '#fff';
+      L.marker([c.lat, c.lon], { icon: L.divIcon({ className: '', html: '<div style="width:26px;height:26px;border-radius:13px;background:'+coul+';color:#fff;font:700 12px sans-serif;display:flex;align-items:center;justify-content:center;border:3px solid '+bord+';box-shadow:0 0 0 1px rgba(0,0,0,.35);">'+(R ? n + 1 : '•')+'</div>', iconSize: [26, 26], iconAnchor: [13, 13] }) })
+        .addTo(map).bindPopup('<strong>BL '+escapeHtml(num)+'</strong> · '+escapeHtml(x.b.contremarque||'')+'<br>'+escapeHtml([(x.b.contremarqueAdresse||{}).cp, (x.b.contremarqueAdresse||{}).ville].filter(Boolean).join(' '))+'<br>'+rdvEtatBadge(x)+(R ? '<br>Arrivée ≈ '+frHeureMin(R.lignes[n].eta) : ''));
+      bornes.push([c.lat, c.lon]); trace.push([c.lat, c.lon]);
+    });
+    if(R && ag && trace.length > 1){ trace.push([ag.lat, ag.lon]); L.polyline(trace, { color: coul, weight: 3, opacity: .8, dashArray: '6 6' }).addTo(map); }
+  });
+  if(bornes.length) map.fitBounds(bornes, { padding: [25, 25], maxZoom: 13 }); else map.setView([43.45, 5.95], 9);
 }
 document.getElementById('rdvSeg').addEventListener('click', function(ev){ var b = ev.target.closest('.rdv-seg-btn'); if(b) rdvChoisirVue(b.getAttribute('data-rv')); });
 document.getElementById('rdvpPrec').addEventListener('click', function(){ rdvPris.debut = livIsoAjout(rdvPris.debut || todayIso(), -7); renderRdvPris(); });
@@ -6638,7 +6897,7 @@ function snapshotLivreur(inst, version, modifications){
         adresse1: adr.adresse1||'', adresse2: adr.adresse2||'', cp: adr.cp||'', ville: adr.ville||'', tel1: adr.tel1||'', tel2: adr.tel2||'',
         lat: snapCoordsBL(b).lat, lon: snapCoordsBL(b).lon,
         colis: b.nbColisTotal||0, poids: b.poidsTotal||0, volume: b.volume||'',
-        creneau: r.creneauDebut ? r.creneauDebut+(r.creneauFin ? '–'+r.creneauFin : '') : (b.creneauSouhaite||''),
+        creneau: (b.estImperative && b.heureImperative) ? b.heureImperative+' impératif' : (r.creneauDebut ? r.creneauDebut+(r.creneauFin ? '–'+r.creneauFin : '') : (b.creneauSouhaite||'')),
         dateLivraison: bonDateLivraison(b), instructions: b.instructions||'', nature: b.natureMarchandise||'',
         tempsLivraisonMin: tempsBL(b).liv.total, tempsMontageMin: tempsBL(b).montage,
         montage: !!b.montage, reprise: !!b.reprise, prestation: prestaEffective(b) ? prestaLibelle(state.base.prestationTypes, prestaEffective(b)) : '',
@@ -8420,9 +8679,9 @@ function frHeures(inst, complet, sim){
     if(i>0 && r && r.legs && r.legs[i-1]) t += r.legs[i-1].min;
     etas.push(r && r.legs ? frHeureMin(t) : '');
     if(e.type==='livraison'){
-      var b = frBon(e.bl), rd = (b && b.rdv) || {}, fin = hhmmToMin(rd.creneauFin), deb = hhmmToMin(rd.creneauDebut);
-      if(r && r.legs && deb!==null && t < deb) t = deb;   // attente du début du créneau
-      if(sim && r && r.legs && fin!==null && t > fin) sim.etapes[i].avertissements.push('arrivée estimée après la fin du créneau RDV ('+rd.creneauFin+')');
+      var b = frBon(e.bl), ce = blCreneauEffectif(b), fin = ce ? ce.fin : null, deb = ce ? ce.deb : null;
+      if(r && r.legs && deb!==null && t < deb) t = deb;   // attente du début du créneau (ou de l'heure impérative)
+      if(sim && r && r.legs && fin!==null && t > fin) sim.etapes[i].avertissements.push(ce.imperatif ? 'arrivée estimée après l\'heure impérative ('+b.heureImperative+')' : 'arrivée estimée après la fin du créneau RDV ('+frHeureMin(fin)+')');
     }
     if(e.type==='pause'){ t += frNum(e.minutes); pauses += frNum(e.minutes); }
     else if(i>0 && i<complet.length-1) t += frSejour(e, p);
