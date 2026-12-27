@@ -695,7 +695,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0127';
+var APP_VERSION = '2026.0128';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -4476,6 +4476,7 @@ async function startForAgency(code){
   renderLivList();
   renderEmporteList();
   renderRdvQueue();
+  setTimeout(function(){ try{ rdvStockCharger(); }catch(e){ console.error('stock RDV', e); } }, 1500);   // commandes en stock, alertes et BL automatiques dès l'ouverture
   renderTourneesDispo();
   renderTourneesPlanifiees();
   renderCollecteSourceFields();
@@ -5141,12 +5142,13 @@ async function rdvStockCharger(force){
   var col = receptionsCol(); if(!col){ var el0 = document.getElementById('rdvStock'); if(el0) el0.innerHTML = '<div class="hint">Base indisponible.</div>'; return; }
   rdvStock.enCours = true;
   try{
-    var sn = await col.get(), parCm = {}, planif = [], impCm = {};
+    var sn = await col.get(), parCm = {}, planif = [], impCm = {}, attenteCm = {};
     sn.docs.forEach(function(doc){
       var rec = doc.data();
       (function(d){   // alerte : contremarque à date impérative dont une commande attendue n'est pas reçue
         if(!d || d.deletedAt || d.exitedAt) return;
         var k = String(d.contremarqueId || d.contremarque || ('~'+(rec.id || doc.id))).trim().toLowerCase(), g = impCm[k] = impCm[k] || { imp: '', manquantes: [], contremarque: d.contremarque || '' };
+        if(!d.receivedAt && d.contremarque){ var kn = String(d.contremarque).trim().toLowerCase(); (attenteCm[kn] = attenteCm[kn] || []).push(d.labelNumber || '?'); }
         if(d.dateImperative && (!g.imp || d.dateImperative < g.imp)) g.imp = d.dateImperative;
         if(!d.receivedAt) g.manquantes.push(d);
       })(rec.data);
@@ -5165,12 +5167,30 @@ async function rdvStockCharger(force){
         return String(a.commandes[0].d.receivedAt||'').localeCompare(String(b.commandes[0].d.receivedAt||''));
       });
     rdvStock.planif = planif;
+    rdvStock.groupes.forEach(function(g){ g.attente = attenteCm[g.contremarque.toLowerCase()] || []; });   // commandes attendues pas encore reçues : contremarque incomplète
     rdvStock.alertesImp = Object.keys(impCm).map(function(k){ return impCm[k]; }).filter(function(g){ return g.imp && g.manquantes.length; });
     rdvStock.charge = true;
   }catch(e){ console.error('RDV › commandes en stock', e); rdvStock.groupes = []; rdvStock.planif = []; }
   rdvStock.enCours = false;
   renderRdvStock(); renderRdvPlanif(); renderRdvAlerteImp();
   if(rdvVue === 'pris') renderRdvPris();
+  rdvAutoBL();
+}
+// BL créé tout seul dès que la destination est connue et que la contremarque est complète (toutes ses commandes attendues reçues) : un BL par destination.
+// Le BL arrive dans « BL à confirmer avec le client ». La transaction de création refuse une commande déjà prise : deux écrans ouverts ne font pas de doublon.
+var rdvAutoEnCours = false;
+async function rdvAutoBL(){
+  if(rdvAutoEnCours || !rdvStock.groupes || !fsReady() || !blColRef) return;
+  var prets = rdvStock.groupes.filter(function(g){ return g.contremarque && g.destination && !(g.attente || []).length; });
+  if(!prets.length) return;
+  rdvAutoEnCours = true; var faits = [], ko = [];
+  for(var i = 0; i < prets.length; i++){
+    var r = await rdvCreerBLStock(prets[i], null);
+    if(r && r.bl) faits.push('BL '+r.bl.numero+' · '+prets[i].contremarque+' ('+RDV_DESTS[prets[i].destination][1]+')'); else if(r && r.erreur) ko.push(prets[i].contremarque+' : '+r.erreur);
+  }
+  rdvAutoEnCours = false;
+  if(faits.length){ banner(faits.length+' BL créé(s) automatiquement, à confirmer avec le client : '+faits.join(' ; ')); refreshAllBonLists(); rdvStock.charge = false; rdvStockCharger(true); }
+  else if(ko.length) console.warn('BL automatiques', ko);
 }
 function rdvAlerteJours(){ var r = ((state.base && state.base.alertesFlux) || {}).imperativeJours, v = Number(r); return (r !== '' && r != null && isFinite(v) && v >= 0) ? v : 7; }
 function renderRdvAlerteImp(){
@@ -5208,6 +5228,7 @@ function renderRdvStock(){
         Object.keys(RDV_DESTS).filter(function(v){ return v !== g.destination; }).map(function(v){ return '<option value="'+v+'">'+RDV_DESTS[v][0]+' '+RDV_DESTS[v][1]+'</option>'; }).join('')+'</select></div>'+
       (datesH ? '<div class="sub">'+datesH+'</div>' : '')+
       (retours.length ? '<div class="sub" style="color:#7c3aed;font-weight:600;">↩️ Revenue au dépôt après échec : '+escapeHtml(retours.join(', '))+'</div>' : '')+
+      ((g.attente || []).length ? '<div class="sub" style="color:#9a6700;font-weight:600;">⏳ Contremarque incomplète, en attente de : '+escapeHtml(g.attente.join(', '))+'. Le BL sera créé tout seul à la réception (ou « RDV obtenu » pour livrer sans attendre).</div>' : (!g.destination ? '<div class="sub" style="color:#c0392b;">Choisis la destination : le BL sera alors créé tout seul.</div>' : ''))+
       (cm ? '<div class="sub">'+escapeHtml([cm.adresse1, cm.cp, cm.ville].filter(Boolean).join(' · '))+'</div>' : '')+
       (tel.length ? '<div class="sub">📞 '+tel.map(function(n){ return '<a href="tel:'+escapeHtml(String(n).replace(/\s/g, ''))+'">'+escapeHtml(n)+'</a>'; }).join(' · ')+'</div>' : '')+
       g.commandes.map(function(c){ return '<div class="sub">📦 <strong>'+escapeHtml(c.d.labelNumber||'')+'</strong> · '+escapeHtml(c.d.client||'')+(c.d.fournisseur ? ' · '+escapeHtml(c.d.fournisseur) : '')+' · '+escapeHtml(String(c.d.poids||0))+' kg · reçue le '+escapeHtml(fmtDate(String(c.d.receivedAt||'').slice(0, 10)))+'</div>'; }).join('')+
@@ -5351,13 +5372,13 @@ async function rdvCreerBLStock(g, rdv){
     await db.runTransaction(async function(tx){
       var lus = [];
       for(var i = 0; i < g.commandes.length; i++){ var ref = col.doc(g.commandes[i].id), sn = await tx.get(ref); lus.push({ ref: ref, rec: sn.exists ? sn.data() : null }); }
-      lus.forEach(function(x){ if(!x.rec || !rdvCmdEligible(x.rec)) throw new Error('la commande '+((x.rec && x.rec.data && x.rec.data.labelNumber) || '')+' n\'est plus disponible (déjà affectée ou sortie) : liste rechargée'); });
+      lus.forEach(function(x){ if(!x.rec || !rdvCmdEligible(x.rec) || (auto && rdvDestination(x.rec.data) !== g.destination)) throw new Error('la commande '+((x.rec && x.rec.data && x.rec.data.labelNumber) || '')+' n\'est plus disponible (déjà affectée ou sortie) : liste rechargée'); });
       snaps = [];
       lus.forEach(function(x){
         var d = x.rec.data, items = rdvCmdLabels(d);
         d.itemAffectation = d.itemAffectation || {};
         items.forEach(function(it){ d.itemAffectation[it] = { type: 'bl', id: numero, par: par, parUid: currentUid(), le: le }; });
-        d.journal = (d.journal || []).concat([evenementJournal('affectation', { type: 'bl', id: numero, items: items, origine: 'RDV pris' })]);
+        d.journal = (d.journal || []).concat([evenementJournal('affectation', { type: 'bl', id: numero, items: items, origine: auto ? 'BL automatique (destination '+(g.destination || '')+')' : 'RDV pris' })]);
         tx.set(x.ref, x.rec);
         var emps = d.emplacements || {};
         snaps.push({ id: x.rec.id || x.ref.id, labelNumber: d.labelNumber || '', client: d.client || '', fournisseur: d.fournisseur || '', poids: Math.round((parseFloat(String(d.poids||'').replace(',', '.'))||0)*10)/10,
@@ -5365,17 +5386,18 @@ async function rdvCreerBLStock(g, rdv){
       });
     });
   }catch(e){ console.error('RDV › création BL', e); rdvStock.charge = false; rdvStockCharger(true); return { erreur: e.message || 'création impossible' }; }
-  var cm = g.cm || {}, crn = rdv.creneauDebut ? rdv.creneauDebut+(rdv.creneauFin ? '-'+rdv.creneauFin : '') : '', impG = rdvGroupeDates(g).imp;
+  var auto = !rdv; rdv = rdv || { date: '', creneauDebut: '', creneauFin: '', prisPar: '', dateHeurePrise: '', observations: '' };
+  var cm = g.cm || {}, crn = rdv.creneauDebut ? rdv.creneauDebut+(rdv.creneauFin ? '-'+rdv.creneauFin : '') : '', dtAuto = rdvGroupeDates(g), impG = dtAuto.imp;
   var bl = {
     numero: numero, contremarque: g.contremarque, contremarqueId: cm.id || '', commandeIds: snaps.map(function(c){ return c.id; }), commandes: snaps,
     contremarqueAdresse: { adresse1: cm.adresse1||'', adresse2: cm.adresse2||'', cp: cm.cp||'', ville: cm.ville||'', tel1: cm.tel1||'', tel2: cm.tel2||'' },
     depotCode: state.currentAgencyCode||'', depotNom: state.agencyName||'',
     poidsTotal: Math.round(snaps.reduce(function(s, c){ return s + c.poids; }, 0)*10)/10, nbColisTotal: snaps.reduce(function(s, c){ return s + c.colis; }, 0),
-    dateLivraisonPrevue: rdv.date, dateSouhaitee: rdv.date, dateImperative: impG, estImperative: !!impG, creneauSouhaite: crn,
+    dateLivraisonPrevue: rdv.date || impG || dtAuto.sou, dateSouhaitee: rdv.date || dtAuto.sou, dateImperative: impG, estImperative: !!impG, creneauSouhaite: crn,
     reprise: false, montage: false, instructions: rdv.observations || '',
     contraintes: { etage: cm.etage||'', ascenseur: !!cm.ascenseur, accesDifficile: false, contactSurPlace: '', siteAPreciser: !!cm.accesAutre, typeSite: '' },
     volume: '', natureMarchandise: '', emailDestinataire: cm.mail||'',
-    rdv: rdv, validationExploitant: impG ? { valide: true, par: par, le: le, via: 'imperative' } : { valide: false, par: '', le: '' }, tourneeId: '', type: 'livraison', createdAt: le, creePar: par, origine: 'rdv_stock'
+    rdv: rdv, validationExploitant: (impG && !auto) ? { valide: true, par: par, le: le, via: 'imperative' } : { valide: false, par: '', le: '' }, tourneeId: '', type: 'livraison', createdAt: le, creePar: par, origine: auto ? 'auto_destination' : 'rdv_stock'
   };
   // destination prévue → prestation et adresse du BL (magasin : adresse du client ; emporté : adresse du dépôt)
   var clG = null; g.commandes.some(function(c){ clG = rdvClientDeCommande(c.d); return !!clG; });
@@ -5388,7 +5410,7 @@ async function rdvCreerBLStock(g, rdv){
   if(adrG){ delete adrG.nom; bl.adresseContremarque = bl.contremarqueAdresse; bl.contremarqueAdresse = adrG; bl.adresseSource = modeVoulu; if(modeVoulu === 'client') bl.clientNom = clG.nomEntreprise || clG.nom || clG.code || ''; }
   if(clG && clG.code) bl.facturation = Object.assign({}, bl.facturation || {}, { clientCode: clG.code });
   var ctrl = controlerBL(bl);
-  bl.statut = ctrl.complet ? (impG ? 'valide_pour_tournee' : 'a_valider_exploitant') : 'incomplet';   // impérative + RDV confirmé : pas de validation exploitant
+  bl.statut = !ctrl.complet ? 'incomplet' : (auto ? 'a_prendre_rdv' : (impG ? 'valide_pour_tournee' : 'a_valider_exploitant'));   // automatique : RDV à prendre ; impérative + RDV confirmé : pas de validation exploitant
   try{ await blColRef.doc(numero).set(bl); }catch(e){ console.error('BL RDV', e); return { erreur: 'BL non enregistré ('+(e.code||'erreur')+')' }; }
   if(!state.bons.some(function(x){ return x.numero === numero; })) state.bons.push(bl);
   return { bl: bl, manque: ctrl.checks.filter(function(c){ return !c.ok; }).map(function(c){ return c.label; }).join(', ') };
