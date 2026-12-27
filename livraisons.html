@@ -695,7 +695,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0129';
+var APP_VERSION = '2026.0130';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -1644,7 +1644,9 @@ function renderBLActions(numero){
     if(b.rdv && b.rdv.date){
       html += '<div class="sub">RDV : '+fmtDate(b.rdv.date)+(b.rdv.creneauDebut?' · '+b.rdv.creneauDebut+' → '+b.rdv.creneauFin:'')+(b.rdv.prisPar?' · Pris par '+escapeHtml(b.rdv.prisPar):'')+'</div>';
     }
-    if(blEstRetrait(b)) html += '<div class="hint" style="color:#0f766e;font-weight:600;">🛍️ Retrait au dépôt : pas de tournée. La commande est préparée en zone Emporté, puis remise au comptoir au client ou au poseur.</div>';
+    if(blEstRetrait(b)){ var rtP = (b.retrait || {}).prepare, rtN = Object.keys((b.retrait || {}).colis || {}).length;
+      html += '<div class="hint" style="color:#0f766e;font-weight:600;">🛍️ Retrait au dépôt : pas de tournée. Préparation en zone Emporté et remise au comptoir dans STLS LOG.</div>'+
+        '<div class="hint">'+(rtP ? '✅ Prête en '+escapeHtml(rtP.zone || 'zone Emporté')+' depuis le '+escapeHtml(fmtDate(String(rtP.le).slice(0, 10)))+(rtP.par ? ' ('+escapeHtml(rtP.par)+')' : '') : (rtN ? '⏳ '+rtN+' colis déjà en zone Emporté' : '📦 Pas encore préparée'))+'</div>'; }
     else html += '<div class="btn-row"><button class="btn accent bl-act" data-act="validexploit" data-numero="'+numero+'" style="width:100%;">✅ Valider pour tournée</button></div>';
   } else if(b.statut==='valide_pour_tournee'){
     var an = analyseCompatibilite(b), compat = an.compatibles;
@@ -1671,6 +1673,9 @@ function renderBLActions(numero){
     html += '<div class="hint">Un BL annulé ne se réactive pas : la marchandise a été libérée ou renvoyée au rangement. Pour livrer de nouveau, elle doit repasser par un Bon de Préparation puis un nouveau BL.</div>';
   } else if(b.statut==='livre'){
     html += '<div class="hint" style="font-weight:600;color:#7a7a72;">📦 BL livré</div>';
+    var lvR = b.livraison || {};
+    if(lvR.mode === 'retrait') html += '<div class="hint">🤝 Remis au comptoir le '+escapeHtml(fmtDate(String(lvR.le || '').slice(0, 10)))+' à <strong>'+escapeHtml(lvR.recepteur || '')+'</strong>'+(lvR.par ? ' (par '+escapeHtml(lvR.par)+')' : '')+(lvR.reserves ? ' — réserves : '+escapeHtml(lvR.reserves) : '')+'</div>'+
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">'+(lvR.photo ? '<img src="'+lvR.photo+'" alt="Marchandise remise" style="max-width:180px;max-height:140px;border-radius:8px;border:1px solid var(--line);">' : '')+(lvR.signature ? '<img src="'+lvR.signature+'" alt="Signature" style="max-width:220px;max-height:100px;border-radius:8px;border:1px solid var(--line);background:#fff;">' : '')+'</div>';
   } else {
     html += '<div class="hint">Complète les informations manquantes ci-dessus pour avancer.</div>';
   }

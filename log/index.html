@@ -58,6 +58,11 @@
   .photo-apercu{ width:100%; max-height:220px; object-fit:cover; border-radius:10px; margin-top:8px; }
   .dev{ border-left:5px solid var(--or); }
   .dev.traite{ border-left-color:var(--vert); opacity:.75; }
+  .ret{ border-left:5px solid #0f766e; }
+  .ret.prep{ border-left-color:var(--or); }
+  .colis{ display:flex; gap:8px; align-items:center; padding:7px 0; border-top:1px solid var(--line); font-size:14px; }
+  .colis .ok{ color:var(--vert); font-weight:800; }
+  canvas.signature{ width:100%; height:180px; border:2px dashed var(--line); border-radius:12px; background:#fff; touch-action:none; display:block; }
 </style>
 </head>
 <body>
@@ -70,7 +75,7 @@
 // Les étiquettes portent un QR « STLS1.… » qui n'est pas un lien : scanné avec l'appareil photo d'un téléphone, il ne mène nulle part.
 // STLS LOG (compte du réseau obligatoire) le lit : flux de l'étiquette pour son agence, déclaration d'un colis dévoyé pour tout le réseau.
 // Les anciennes étiquettes (QR = lien « ?r=… ») sont renvoyées ici par le TMS et ne s'ouvrent qu'après connexion.
-var VERSION = '1.0';
+var VERSION = '1.1';
 var firebaseConfig = {
   apiKey: "AIzaSyDEOdOoZyWmKZyDDe6c83TBBiMQUF5z1Qk",
   authDomain: "gestion-depot-de9a4.firebaseapp.com",
@@ -80,7 +85,9 @@ var firebaseConfig = {
   appId: "1:521206560933:web:22bead871abbd50d19354c"
 };
 var db = null, auth = null;
-var U = { user: null, compte: null, agences: [], etiquette: null, fiche: null, ficheErreur: '', devoyes: null, photo: '', vue: 'accueil', msg: null };
+var U = { user: null, compte: null, agences: [], etiquette: null, fiche: null, ficheErreur: '', devoyes: null, photo: '', vue: 'accueil', msg: null,
+  retraits: null, types: [], retrait: null, retraitCmds: null, signature: '' };
+var ZONE_EMPORTE = 'ZONE EMPORTÉ';
 var STATUTS = { 5:['En attente de réception','#6b7280'], 8:['À ramasser','#6b7280'], 10:['À quai','#2563eb'], 15:['En stock','#0f9d58'], 20:['En préparation','#e8792e'], 25:['Prête à sortir','#b45309'],
   30:['En livraison','#7c3aed'], 35:['Retour','#c0392b'], 40:['Livrée','#0f6b57'], 50:['Livrée','#0f6b57'], 60:['Facturée','#1b2a4a'], 99:['Annulée','#6b7280'] };
 
@@ -119,6 +126,9 @@ function render(){
   if(U.vue === 'etiquette') h += ecranEtiquette();
   else if(U.vue === 'devoye') h += ecranDevoye();
   else if(U.vue === 'liste') h += ecranListe();
+  else if(U.vue === 'retraits') h += ecranRetraits();
+  else if(U.vue === 'retrait') h += ecranRetrait();
+  else if(U.vue === 'remise') h += ecranRemise();
   else h += ecranAccueil();
   a.innerHTML = h;
   brancher();
@@ -148,6 +158,7 @@ function ecranAccueil(){
     '<button class="tuile" id="tSaisie"><div class="ic">🔢</div><div class="t">Saisir un n°</div><div class="s">Étiquette abîmée</div></button>'+
     '<button class="tuile" id="tDevoye"><div class="ic">📦</div><div class="t">Colis dévoyé</div><div class="s">Déclarer un colis trouvé</div></button>'+
     '<button class="tuile" id="tListe" style="grid-column:1 / -1;"><div class="ic">⚠️</div><div class="t">Colis dévoyés de mon agence</div><div class="s">Zone souffrance et nos étiquettes trouvées ailleurs</div></button>'+
+    '<button class="tuile" id="tRetraits" style="grid-column:1 / -1;border-left:5px solid #0f766e;"><div class="ic">🛍️</div><div class="t">Emportés : préparer et remettre</div><div class="s">Retraits du jour et du lendemain, zone Emporté, remise au comptoir</div></button>'+
     '<div class="tuile bientot"><div class="ic">📇</div><div class="t">Annuaire</div><div class="s">Bientôt</div></div>'+
     '<div class="tuile bientot"><div class="ic">🛡️</div><div class="t">Assurance</div><div class="s">Bientôt</div></div>'+
     '<div class="tuile bientot" style="grid-column:1 / -1;"><div class="ic">📁</div><div class="t">Documents administratifs</div><div class="s">Bientôt</div></div>'+
@@ -181,6 +192,7 @@ var LIB = {
   affectation: ['🔒', function(d){ return d.type === 'bp' ? 'Mise en préparation (BP '+d.id+')' : d.type === 'bl' ? 'Affectée au BL '+d.id : 'Affectée : '+d.type+' '+d.id; }],
   transfert: ['🔁', function(d){ return 'Affectation transférée'+(d.vers ? ' vers '+d.vers.type.toUpperCase()+' '+d.vers.id : ''); }],
   planif: ['📅', function(d){ return 'Planifiée sur la tournée '+(d.tournee||'?')+(d.date ? ' du '+jourFr(d.date) : ''); }],
+  remise_comptoir: ['🤝', function(d){ return 'Remise au comptoir'+(d.recepteur ? ' à '+d.recepteur : '')+(d.bl ? ' (BL '+d.bl+')' : ''); }],
   sortie: ['🚚', function(d){ return 'Sortie du dépôt'+(d.destination ? ' — '+d.destination : '')+(d.bp ? ' (BP '+d.bp+')' : ''); }],
   retour: ['↩️', function(d){ return 'Retour au dépôt'+(d.motif ? ' — '+d.motif : ''); }],
   corbeille: ['🗑️', function(){ return 'Annulée (corbeille)'; }],
@@ -264,6 +276,16 @@ function brancher(){
   on('tDevoye', function(){ U.vue = 'devoye'; U.photo = ''; render(); });
   on('btnVersDevoye', function(){ U.vue = 'devoye'; U.photo = ''; render(); });
   on('tListe', chargerListe);
+  on('tRetraits', chargerRetraits);
+  on('btnRetraits', chargerRetraits);
+  Array.prototype.forEach.call(document.querySelectorAll('[data-bl]'), function(x){ x.onclick = function(){ ouvrirRetrait(x.getAttribute('data-bl')); }; });
+  on('rtScan', function(){ scanner(); });
+  on('rtTout', toutEnZone);
+  on('rtRemise', function(){ U.vue = 'remise'; U.photo = ''; U.signature = ''; render(); });
+  on('rmOk', validerRemise);
+  on('rmEfface', function(){ U.signature = ''; brancherSignature(true); });
+  var rp = $('rmPhoto'); if(rp) rp.onchange = async function(){ var f = rp.files && rp.files[0]; if(!f) return; U.photo = await compresser(f); var ap = $('rmApercu'); if(ap){ ap.src = U.photo; ap.style.display = 'block'; } };
+  if($('rmSig')) brancherSignature(false);
   on('dvOk', declarerDevoye);
   Array.prototype.forEach.call(document.querySelectorAll('input[name="dvLieu"]'), function(r){ r.onchange = function(){ var v = r.value === 'vehicule'; $('dvAgLbl').textContent = v ? 'Agence de retour du véhicule' : 'Agence du quai'; $('dvVehZone').style.display = v ? '' : 'none'; }; });
   var ph = $('dvPhoto'); if(ph) ph.onchange = async function(){ var f = ph.files && ph.files[0]; if(!f) return; U.photo = await compresser(f); var lieu = document.querySelector('input[name="dvLieu"]:checked').value, ag = $('dvAg').value, veh = $('dvVeh').value, com = $('dvCom').value; render(); document.querySelector('input[name="dvLieu"][value="'+lieu+'"]').checked = true; document.querySelector('input[name="dvLieu"][value="'+lieu+'"]').onchange(); $('dvAg').value = ag; $('dvVeh').value = veh; $('dvCom').value = com; };
@@ -308,6 +330,150 @@ async function chargerListe(){
   }catch(err){ U.devoyes = []; U.msg = { t:'err', x:'Lecture impossible ('+(err && err.code || 'erreur')+').' }; }
   if(U.vue === 'liste') render();
 }
+
+// ================= Emportés (retrait au dépôt) : préparer en zone Emporté, puis remettre au comptoir =================
+function agCol(){ return db.collection('stls_depot').doc('agency_'+monAgence()); }
+function modeAdresse(t){ if(!t) return ''; if(t.adresseBL) return t.adresseBL; if(t.adresseClient === true) return 'client'; if(t.adresseClient === false) return 'contremarque'; if(t.code === 'MAG' || /magasin/i.test(t.libelle || '')) return 'client'; if(t.code === 'EMP' || /emport/i.test(t.libelle || '')) return 'depot'; return 'contremarque'; }
+function estRetrait(b){
+  if(!b || b.type === 'emporte' || ['livre','retourne','annule'].indexOf(b.statut) >= 0) return false;
+  if(b.destination === 'emporte') return true;
+  var t = b.prestation ? (U.types.find(function(x){ return x.code === b.prestation; }) || (b.prestation === 'EMP' ? { code:'EMP' } : null)) : null;
+  return modeAdresse(t) === 'depot';
+}
+function isoJ(n){ var d = new Date(); d.setDate(d.getDate() + (n || 0)); return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2); }
+function labelsCmd(d){ var P = parseInt(d.palettes,10)||0, V = parseInt(d.vrac,10)||0, l = []; for(var i=1;i<=P;i++) l.push('P'+i); for(var j=1;j<=V;j++) l.push('V'+j); if(!l.length) l.push('U1'); return l; }
+async function chargerRetraits(){
+  U.vue = 'retraits'; U.retraits = null; render();
+  try{
+    var ag = await agCol().get(); U.types = ((ag.exists ? ag.data() : {}).prestationTypes) || [];
+    var q = await agCol().collection('bonsLivraison').where('statut', 'in', ['rdv_valide','a_prendre_rdv','rdv_en_cours','complet','incomplet','a_valider_exploitant','valide_pour_tournee']).get();
+    U.retraits = []; q.forEach(function(d){ var b = d.data(); if(!b.numero) b.numero = d.id; if(estRetrait(b)) U.retraits.push(b); });
+    U.retraits.sort(function(a, b){ return String((a.rdv||{}).date || '9999').localeCompare(String((b.rdv||{}).date || '9999')) || String((a.rdv||{}).creneauDebut||'').localeCompare(String((b.rdv||{}).creneauDebut||'')); });
+  }catch(err){ U.retraits = []; U.msg = { t:'err', x:'Lecture impossible ('+(err && err.code || 'erreur')+').' }; }
+  if(U.vue === 'retraits') render();
+}
+function retraitEtat(b){ var r = b.retrait || {}; return r.prepare ? 'prepare' : (Object.keys(r.colis || {}).length ? 'encours' : 'afaire'); }
+function ecranRetraits(){
+  var L = U.retraits;
+  if(!L) return '<div class="card"><p class="ligne">Chargement…</p></div><button class="btn ghost" id="btnAccueil">Accueil</button>';
+  var auj = isoJ(0), dem = isoJ(1);
+  var carte = function(b){ var r = b.rdv || {}, e = retraitEtat(b);
+    return '<div class="card ret'+(e === 'prepare' ? '' : ' prep')+'" data-bl="'+esc(b.numero)+'" style="cursor:pointer;"><div style="display:flex;gap:8px;align-items:center;"><strong style="flex:1;">'+esc(b.contremarque || '—')+'</strong><span class="pill" style="background:'+(e === 'prepare' ? 'var(--vert)' : (e === 'encours' ? '#e8792e' : '#667085'))+';">'+(e === 'prepare' ? '✅ En zone Emporté' : (e === 'encours' ? '⏳ En préparation' : '📦 À préparer'))+'</span></div>'+
+      '<div class="ligne">BL '+esc(b.numero)+' · '+(r.date ? '📅 '+esc(jourFr(r.date))+(r.creneauDebut ? ' '+esc(r.creneauDebut+(r.creneauFin ? '–'+r.creneauFin : '')) : '') : '<span style="color:var(--rouge);">RDV de retrait à prendre</span>')+'</div>'+
+      '<div class="ligne">'+esc((b.nbColisTotal || 0)+' colis · '+(b.poidsTotal || 0)+' kg')+'</div></div>'; };
+  var A = L.filter(function(b){ var d = (b.rdv||{}).date; return d && d <= auj; }), B = L.filter(function(b){ return (b.rdv||{}).date === dem; }), C = L.filter(function(b){ var d = (b.rdv||{}).date; return !d || d > dem; });
+  var bloc = function(t, l){ return '<div class="lbl" style="margin-top:12px;">'+t+' ('+l.length+')</div>'+(l.length ? l.map(carte).join('') : '<div class="card"><p class="ligne">Aucun.</p></div>'); };
+  return bloc('🛍️ Aujourd\'hui (et en retard)', A)+bloc('📅 Demain : à préparer', B)+bloc('🗓️ Plus tard ou RDV à prendre', C)+
+    '<p class="ligne" style="font-size:12.5px;">Commande sur plus d\'un emplacement : à préparer à l\'avance en zone Emporté (scanne chaque colis). Sur un seul emplacement : prise directe au moment de la remise.</p>'+
+    '<button class="btn ghost" id="btnAccueil">Accueil</button>';
+}
+async function ouvrirRetrait(num){
+  U.retrait = (U.retraits || []).find(function(b){ return b.numero === num; }) || null; U.retraitCmds = null; U.vue = 'retrait'; render();
+  if(!U.retrait) return;
+  try{
+    var sn = await agCol().collection('bonsLivraison').doc(num).get(); if(sn.exists){ U.retrait = sn.data(); if(!U.retrait.numero) U.retrait.numero = num; }
+    var ids = (U.retrait.commandeIds || []).filter(function(v, i, a){ return a.indexOf(v) === i; }), cmds = [];
+    for(var i = 0; i < ids.length; i++){ var r = await agCol().collection('receptions').doc(ids[i]).get(); if(r.exists) cmds.push({ id: ids[i], d: r.data().data || {} }); }
+    U.retraitCmds = cmds;
+  }catch(err){ U.retraitCmds = []; U.msg = { t:'err', x:'Lecture impossible ('+(err && err.code || 'erreur')+').' }; }
+  if(U.vue === 'retrait') render();
+}
+function colisDuRetrait(){   // [{ id, ln, item, emp, fait }]
+  var b = U.retrait || {}, faits = (b.retrait || {}).colis || {}, out = [];
+  (U.retraitCmds || []).forEach(function(c){ var aff = c.d.itemAffectation || {};
+    labelsCmd(c.d).forEach(function(it){ var a = aff[it]; if(a && a.type === 'bl' && a.id !== b.numero) return;   // colis d'un autre BL
+      out.push({ id: c.id, ln: c.d.labelNumber || '', item: it, emp: (c.d.emplacements || {})[it] || c.d.emplacement || '', fait: !!faits[(c.d.labelNumber || '')+'|'+it] }); }); });
+  return out;
+}
+function ecranRetrait(){
+  var b = U.retrait; if(!b) return '<div class="bandeau err">BL introuvable.</div><button class="btn ghost" id="btnRetraits">Retour</button>';
+  var r = b.rdv || {}, a = b.contremarqueAdresse || {};
+  var h = '<div class="card ret"><div class="lbl">🛍️ Retrait au dépôt · BL '+esc(b.numero)+'</div><div class="grand">'+esc(b.contremarque || '—')+'</div>'+
+    '<div class="ligne">'+(r.date ? '📅 RDV de retrait le '+esc(jourFr(r.date))+(r.creneauDebut ? ' · '+esc(r.creneauDebut+(r.creneauFin ? '–'+r.creneauFin : '')) : '') : '<span style="color:var(--rouge);">RDV de retrait pas encore pris</span>')+'</div>'+
+    (a.tel1 ? '<a class="btn ghost petit" href="tel:'+esc(String(a.tel1).replace(/\s/g,''))+'" style="margin-top:8px;">📞 '+esc(a.tel1)+'</a>' : '')+'</div>';
+  if(!U.retraitCmds) return h+'<div class="card"><p class="ligne">Chargement des colis…</p></div>';
+  var L = colisDuRetrait(), emps = L.map(function(x){ return x.emp; }).filter(function(e, i, t){ return e && e !== ZONE_EMPORTE && t.indexOf(e) === i; });
+  var aPreparer = emps.length > 1 || L.some(function(x){ return x.emp === ZONE_EMPORTE; }), faits = L.filter(function(x){ return x.fait; }).length, prepare = !!(b.retrait || {}).prepare;
+  h += '<div class="card"><div class="lbl">Colis ('+faits+' / '+L.length+' en zone Emporté)</div>'+
+    (aPreparer ? '<div class="bandeau info" style="margin:6px 0;">Commande sur '+emps.length+' emplacements : prépare-la à l\'avance en <strong>'+esc(ZONE_EMPORTE)+'</strong> en scannant chaque colis.</div>'
+      : '<div class="bandeau info" style="margin:6px 0;">Un seul emplacement'+(emps[0] ? ' (<strong>'+esc(emps[0])+'</strong>)' : '')+' : prise directe au moment de la remise, préparation facultative.</div>')+
+    L.map(function(x){ return '<div class="colis"><span style="flex:1;"><strong>'+esc(x.ln)+'</strong> · '+esc(x.item)+'</span><span>📍 '+esc(x.emp || '—')+'</span>'+(x.fait ? '<span class="ok">✅</span>' : '')+'</div>'; }).join('')+'</div>';
+  if(!prepare) h += '<button class="btn" id="rtScan">📷 Scanner un colis → '+esc(ZONE_EMPORTE)+'</button><button class="btn ghost" id="rtTout" style="margin-top:8px;">Tout est déjà en zone Emporté</button>';
+  else h += '<div class="bandeau ok">✅ Commande prête en '+esc(ZONE_EMPORTE)+'</div>';
+  h += '<button class="btn or" id="rtRemise" style="margin-top:10px;">🤝 Remise au comptoir</button><button class="btn ghost" id="btnRetraits" style="margin-top:8px;">Retour à la liste</button>';
+  return h;
+}
+// un colis scanné passe en zone Emporté : emplacement de la commande + suivi sur le BL
+async function colisEnZone(e){
+  var b = U.retrait, x = colisDuRetrait().find(function(c){ return c.ln === e.ln && (!e.item || c.item === e.item); });
+  if(!x){ U.msg = { t:'err', x:'L\'étiquette '+e.ln+(e.item ? ' · '+e.item : '')+' n\'est pas sur ce BL.' }; render(); return; }
+  await marquerColis([x]);
+}
+async function toutEnZone(){ var reste = colisDuRetrait().filter(function(x){ return !x.fait; }); if(!reste.length) return; if(!confirm('Confirmer que les '+reste.length+' colis restants sont en '+ZONE_EMPORTE+' ?')) return; await marquerColis(reste); }
+async function marquerColis(liste){
+  var b = U.retrait, par = U.compte.name || U.user.email || '', le = new Date().toISOString();
+  try{
+    for(var i = 0; i < liste.length; i++){ var x = liste[i];
+      await db.runTransaction(async function(tx){
+        var ref = agCol().collection('receptions').doc(x.id), sn = await tx.get(ref); if(!sn.exists) return;
+        var rec = sn.data(), d = rec.data || {}, de = (d.emplacements || {})[x.item] || d.emplacement || '';
+        if(de !== ZONE_EMPORTE){ d.emplacements = Object.assign({}, d.emplacements || {}); d.emplacements[x.item] = ZONE_EMPORTE;
+          d.journal = (d.journal || []).concat([{ t: le, k: 'deplacement', par: par, parUid: U.user.uid, d: { mouvements: [{ item: x.item, de: de, vers: ZONE_EMPORTE }], origine: 'STLS LOG · emporté BL '+b.numero } }]).slice(-400); }
+        tx.set(ref, rec);
+      });
+    }
+    var colis = Object.assign({}, (b.retrait || {}).colis || {}); liste.forEach(function(x){ colis[x.ln+'|'+x.item] = { le: le, par: par }; });
+    var tous = colisDuRetrait().every(function(c){ return c.fait || colis[c.ln+'|'+c.item]; });
+    var r = Object.assign({}, b.retrait || {}, { colis: colis }); if(tous) r.prepare = { le: le, par: par, zone: ZONE_EMPORTE };
+    await agCol().collection('bonsLivraison').doc(b.numero).set({ retrait: r }, { merge: true });
+    var m = { t:'ok', x: tous ? '✅ Commande prête en '+ZONE_EMPORTE : liste.length+' colis en '+ZONE_EMPORTE };
+  }catch(err){ m = { t:'err', x:'Enregistrement impossible ('+(err && err.code || 'erreur')+').' }; }
+  await ouvrirRetrait(b.numero); U.msg = m; render();
+}
+function ecranRemise(){
+  var b = U.retrait; if(!b) return '<button class="btn ghost" id="btnRetraits">Retour</button>';
+  var L = colisDuRetrait();
+  return '<div class="card ret"><div class="lbl">🤝 Remise au comptoir · BL '+esc(b.numero)+'</div><div class="grand">'+esc(b.contremarque || '—')+'</div><div class="ligne">'+L.length+' colis : '+esc(L.map(function(x){ return x.ln+' '+x.item; }).join(', '))+'</div></div>'+
+    '<div class="card"><label class="champ" style="margin-top:0;">Qui retire la marchandise ? *</label><input type="text" id="rmNom" placeholder="Nom (client ou poseur)">'+
+    '<label class="champ">Photo de la marchandise remise *</label><input type="file" id="rmPhoto" accept="image/*" capture="environment"><img id="rmApercu" class="photo-apercu" style="display:none;">'+
+    '<label class="champ">Signature *</label><canvas id="rmSig" class="signature"></canvas><button class="btn ghost petit" id="rmEfface" style="margin-top:6px;">Effacer la signature</button>'+
+    '<label class="champ">Réserves (facultatif)</label><textarea id="rmRes" rows="2" placeholder="État de la marchandise, colis manquant…"></textarea>'+
+    '<button class="btn or" id="rmOk" style="margin-top:12px;">✅ Valider la remise</button></div><button class="btn ghost" id="btnRetraits">Annuler</button>';
+}
+function brancherSignature(effacer){
+  var c = $('rmSig'); if(!c) return; var r = c.getBoundingClientRect(), k = window.devicePixelRatio || 1;
+  c.width = Math.round(r.width * k); c.height = Math.round(r.height * k); var cx = c.getContext('2d'); cx.scale(k, k); cx.lineWidth = 2.4; cx.lineCap = 'round'; cx.strokeStyle = '#1b2a4a';
+  var dessine = false, trace = false;
+  var pos = function(ev){ var b = c.getBoundingClientRect(), t = ev.touches ? ev.touches[0] : ev; return [t.clientX - b.left, t.clientY - b.top]; };
+  c.onpointerdown = function(ev){ dessine = true; var p = pos(ev); cx.beginPath(); cx.moveTo(p[0], p[1]); ev.preventDefault(); };
+  c.onpointermove = function(ev){ if(!dessine) return; var p = pos(ev); cx.lineTo(p[0], p[1]); cx.stroke(); trace = true; ev.preventDefault(); };
+  c.onpointerup = c.onpointerleave = function(){ if(dessine && trace) U.signature = c.toDataURL('image/png'); dessine = false; };
+}
+// remise : la marchandise sort du dépôt (destination emporté), le BL passe « livré » avec nom, photo et signature
+async function validerRemise(){
+  var b = U.retrait, nom = ($('rmNom').value || '').trim(), res = ($('rmRes').value || '').trim(), bt = $('rmOk');
+  if(!nom){ alert('Indique qui retire la marchandise.'); return; }
+  if(!U.photo){ alert('Prends la photo de la marchandise remise.'); return; }
+  if(!U.signature){ alert('Fais signer la personne qui retire.'); return; }
+  bt.disabled = true; bt.textContent = 'Enregistrement…';
+  var par = U.compte.name || U.user.email || '', le = new Date().toISOString(), L = colisDuRetrait(), ids = L.map(function(x){ return x.id; }).filter(function(v, i, a){ return a.indexOf(v) === i; });
+  try{
+    for(var i = 0; i < ids.length; i++){
+      await db.runTransaction(async function(tx){
+        var ref = agCol().collection('receptions').doc(ids[i]), sn = await tx.get(ref); if(!sn.exists) return;
+        var rec = sn.data(), d = rec.data || {}; if(d.exitedAt) return;
+        d.exitedAt = le; d.sortieDestination = 'emporte'; d.sortieDestinationLibelle = 'Emporté (remis au comptoir)'; d.sortieFacturable = true; d.zoneSortie = ZONE_EMPORTE; d.zoneSortieLe = le;
+        d.journal = (d.journal || []).concat([{ t: le, k: 'remise_comptoir', par: par, parUid: U.user.uid, d: { bl: b.numero, recepteur: nom } }, { t: le, k: 'sortie', par: par, parUid: U.user.uid, d: { bp: '', destination: 'Emporté (remis au comptoir)', zone: ZONE_EMPORTE, facturable: true } }]).slice(-400);
+        tx.set(ref, rec);
+      });
+    }
+    await agCol().collection('bonsLivraison').doc(b.numero).set({ statut: 'livre',
+      livraison: { le: le, par: par, mode: 'retrait', recepteur: nom, photo: U.photo, signature: U.signature, reserves: res, source: 'STLS LOG' },
+      retrait: Object.assign({}, b.retrait || {}, { remis: { le: le, par: par, recepteur: nom } }) }, { merge: true });
+    U.photo = ''; U.signature = ''; U.retrait = null;
+    await chargerRetraits(); U.msg = { t:'ok', x:'✅ BL '+b.numero+' remis à '+nom+' : livré, prêt à facturer.' }; render();
+  }catch(err){ bt.disabled = false; bt.textContent = '✅ Valider la remise'; U.msg = { t:'err', x:'Enregistrement impossible ('+(err && err.code || 'erreur')+').' }; render(); }
+}
 async function sortir(){ try{ await auth.signOut(); }catch(e){} }
 
 // ---------- scanner (caméra arrière : lecteur intégré du téléphone, sinon jsQR) ----------
@@ -344,7 +510,7 @@ async function scanner(){
     }catch(e){}
     if(txt){
       var e = lireEtiquette(txt);
-      if(e){ try{ if(navigator.vibrate) navigator.vibrate(120); }catch(x){} fermer(); if(U.vue === 'devoye'){ U.etiquette = e; render(); } else ouvrirEtiquette(e); return; }
+      if(e){ try{ if(navigator.vibrate) navigator.vibrate(120); }catch(x){} fermer(); if(U.vue === 'retrait' && U.retrait){ colisEnZone(e); return; } if(U.vue === 'devoye'){ U.etiquette = e; render(); } else ouvrirEtiquette(e); return; }
       $('scanMsg').textContent = 'Ce QR code n\'est pas une étiquette du réseau STLS.';
     }
     setTimeout(boucle, 180);
