@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Gestion dépôt STLS</title>
-<meta name="app-version" content="2026.0222">
+<meta name="app-version" content="2026.0223">
 <script>
 // Ancienne étiquette (QR = lien « ?r=R000123 ») scannée avec l'appareil photo : rien de l'application n'est affiché,
 // on passe la main à STLS LOG, qui exige un compte du réseau pour lire l'étiquette.
@@ -424,8 +424,8 @@
             <div class="err" id="err-nature">Choisis la nature : elle décide de la grille de facturation.</div>
           </div>
           <div class="field">
-            <label for="f-modePrevu">Mode prévu</label>
-            <select id="f-modePrevu"><option value="">À définir</option><option value="livraison">Livraison</option><option value="emporte">Emporté (client ou poseur)</option></select>
+            <label for="f-modePrevu">Destination prévue</label>
+            <select id="f-modePrevu"><option value="">❓ À définir</option><option value="livraison">🚚 Livraison chez le client final</option><option value="magasin">🏬 Dépôt au magasin du client</option><option value="emporte">🛍️ Emporté (retrait au dépôt)</option></select>
           </div>
         </div>
         <div class="row2">
@@ -2644,6 +2644,7 @@ function recordToIndexEntry(rec){
     planif: d.planif || null,   // planification sur une tournée depuis la carte (avant sortie de stock)
     origineCollecte: d.origineCollecte || '',   // enlèvement (collecte) à l'origine de cette commande : sert au statut 08
     origineFiche: d.origineFiche || '',   // fiche de livraison en ligne à l'origine de cette commande (tuile « Commandes arrivées par les liens »)
+    destination: (d.presta||{}).modePrevu || '',   // destination prévue : livraison | magasin | emporte | '' (à définir)
     dateImperative: d.dateImperative || ''   // fiche Dépôt : date impérative de livraison (alerte du Planning si la commande n'est pas reçue à temps)
   };
   // résumé des emplacements : chaque étiquette (palette/colis) peut avoir son propre emplacement
@@ -4696,6 +4697,8 @@ function diffReception(prev, cur){
   else if(prev.exitedAt && cur.exitedAt && (prev.zoneSortie||'')!==(cur.zoneSortie||'')) ev.push(evenement('zone', { de:prev.zoneSortie||'', vers:cur.zoneSortie||'' }));
   if((prev.contremarqueId||'')!==(cur.contremarqueId||'') || (prev.contremarque||'')!==(cur.contremarque||'')) ev.push(evenement('contremarque', { de:prev.contremarque||'', vers:cur.contremarque||'' }));
   if((prev.deliveryDate||'')!==(cur.deliveryDate||'')) ev.push(evenement('planning', { de:prev.deliveryDate||'', vers:cur.deliveryDate||'' }));
+  var dPrev = (prev.presta||{}).modePrevu || '', dCur = (cur.presta||{}).modePrevu || '';
+  if(dPrev !== dCur) ev.push(evenement('destination', { de:dPrev, vers:dCur, motif:cur.destinationMotif||'' }));
   if(!prev.deletedAt && cur.deletedAt) ev.push(evenement('corbeille', {}));
   else if(prev.deletedAt && !cur.deletedAt) ev.push(evenement('restauration', {}));
   var pp = (prev.pieces||[]).map(function(x){ return x.id; }), cp = (cur.pieces||[]).map(function(x){ return x.id; });
@@ -6172,6 +6175,7 @@ function libelleEvenement(e){
     case 'zone': return ['📍', 'Zone de sortie : « '+(d.de||'—')+' » → « '+(d.vers||'—')+' »'];
     case 'contremarque': return ['🔗', 'Contremarque : « '+(d.de||'—')+' » → « '+(d.vers||'—')+' »'];
     case 'planning': return ['📅', 'Livraison prévue : '+dateCourte(d.de)+' → '+dateCourte(d.vers)];
+    case 'destination': return ['🧭', 'Destination : '+destinationLibelle(d.de)+' → '+destinationLibelle(d.vers)+(d.motif ? ' ('+d.motif+')' : '')];
     case 'corbeille': return ['🗑️', 'Envoyée à la corbeille'];
     case 'restauration': return ['♻️', 'Restaurée depuis la corbeille'];
     case 'piece': return ['📎', 'Pièce(s) jointe(s) : '+resumePieces(d.pieces)];
@@ -7458,6 +7462,7 @@ function resumeFicheDepotHtml(f){
     ln('Civilité', f.civilite==='Autre' ? (f.civilitePrecision || 'Autre') : (DEPOT_CIVILITES_LIB[f.civilite] || ''))+
     ln('Étage', f.etage==null ? '' : (f.etage==='0' ? 'Rez-de-chaussée' : f.etage+(f.etage==='1' ? 'er' : 'e')+' étage'+(f.ascenseur===true ? ', avec ascenseur' : (f.ascenseur===false ? ', sans ascenseur' : ''))))+
     ln('Date impérative', f.dateImperative ? dateCourte(f.dateImperative)+(f.dateImperativeMotif ? ' — '+f.dateImperativeMotif : '') : '')+
+    ln('Destination', f.destination ? destinationLibelle(f.destination) : '')+
     L.map(function(l, i){ var k = L.slice(0, i+1).filter(function(x){ return x.type===l.type; }).length; return ln((l.type==='ramasse' ? 'Ramasse ' : 'Réception au dépôt ')+k, [l.nature, l.fournisseur, l.numeroCommande ? 'commande '+l.numeroCommande : '', l.adresse, semaineDepotLib(l.semaine), l.poidsKg ? nbFr(l.poidsKg)+' kg annoncés' : ''].filter(Boolean).join(' — ')); }).join('')+
     (f.alerteDateImperative ? '<div class="sub" style="color:#c0392b;font-weight:700;">⚠ Une semaine prévue est postérieure à la date impérative</div>' : '')+
     (f.tarifHT!=null ? ln('Tarif indicatif annoncé', fmtE(f.tarifHT)+' HT · '+fmtE(f.tarifTTC)+' TTC'+(f.tarifDepart==='magasin' ? ' · départ magasin' : ' · départ dépôt')+(f.tarifDistanceKm!=null ? ' · '+f.tarifDistanceKm+' km' : '')+(f.tarifIncomplet ? ' · incomplet' : ''))+ln('Détail du tarif', f.tarifDetail) : '')+
@@ -7677,6 +7682,8 @@ function donneesCdeDepot(f, cm, l, client, clientMatch, fournisseur){
   var m = /^\d{4}-S(\d{2})$/.exec(l.semaine || ''); if(m) d.weekNumber = String(+m[1]);
   if(l.numeroCommande) d.numeroCommandeFournisseur = l.numeroCommande;
   if(f.dateImperative){ d.dateImperative = f.dateImperative; if(f.dateImperativeMotif) d.dateImperativeMotif = f.dateImperativeMotif; }
+  var destF = ['livraison', 'magasin', 'emporte'].indexOf(f.destination) >= 0 ? f.destination : (clientMatch && clientMatch.prestationDefaut ? destinationDepuisPrestation(clientMatch.prestationDefaut) : '');   // destination : fiche, sinon prestation par défaut du client
+  if(destF) d.presta = Object.assign({}, d.presta || {}, { modePrevu: destF });
   if(f.etage != null) d.etageLivraison = f.etage;
   if(typeof f.ascenseur === 'boolean') d.ascenseurLivraison = f.ascenseur;
   if(l.poidsKg > 0){ d.poidsAnnonce = l.poidsKg; d.nrecep = (d.nrecep+' · '+String(l.poidsKg).replace('.', ',')+' kg annoncés').slice(0, 140); }   // le poids réel reste saisi à la réception
@@ -10171,6 +10178,17 @@ function prestaNatureDefautClient(){
   var c = (state.base.clients||[]).find(function(x){ return (x.nom||'').toLowerCase() === nom; });
   if(c && PRESTA_NATURES[c.natureDefaut]){ sel.value = c.natureDefaut; prestaAfficher(); }
 }
+// destination prévue : celle de la prestation par défaut du client (MAG → magasin, EMP → emporté, sinon livraison), si elle n'est pas encore choisie
+function destinationDepuisPrestation(code){ var m = prestaAdresseMode(prestaTrouver(state.base.prestationTypes, code)); return m === 'client' ? 'magasin' : (m === 'depot' ? 'emporte' : (code ? 'livraison' : '')); }
+function prestaDestinationDefautClient(){
+  var sel = document.getElementById('f-modePrevu'); if(!sel || sel.value) return;
+  var nom = document.getElementById('f-client').value.trim().toLowerCase(); if(!nom) return;
+  var c = (state.base.clients||[]).find(function(x){ return (x.nom||'').toLowerCase() === nom; });
+  var dest = c && c.prestationDefaut ? destinationDepuisPrestation(c.prestationDefaut) : '';
+  if(dest){ sel.value = dest; prestaAfficher(); }
+}
+var DESTINATIONS_PREVUES = { livraison: ['🚚', 'Livraison'], magasin: ['🏬', 'Dépôt au magasin'], emporte: ['🛍️', 'Emporté'] };
+function destinationLibelle(v){ var x = DESTINATIONS_PREVUES[v]; return x ? x[0]+' '+x[1] : '❓ À définir'; }
 // ---- tarif estimé (exploitant, manager, administrateur) : grilles de Tarifs du client ----
 var prestaTarifs = { le:0, d:null }, prestaMinuteur = null;
 function prestaPeutVoirTarif(){ return !!state.isAdmin || state.role === 'exploitant' || state.role === 'manager'; }
@@ -10189,7 +10207,10 @@ async function prestaEstimer(){
   if(!cl){ box.innerHTML = cadre('⚠ Client inconnu de la base : pas d\'estimation.'); return; }
   var o = { poids: poids, nbPieces: p.nbPieces || 1, nbAP: p.nbAP, installation: p.installation, nbReprises: p.nbReprises, nacelle: false, adValorem: p.adValorem, valeurMarchandise: p.valeurMarchandise };
   var lignes = [], err = function(x){ return '<span style="color:#c0392b;">⚠ '+escapeHtml(x.raison)+'</span>'; };
-  if(nat === 'standard'){
+  if(mode === 'magasin'){
+    var ge = ad.tarifEmporte, ce = ge && ge.clients && ge.clients[cl.code], im = ge ? empTrancheIndex(ge, poids) : -1, pm = ce && im >= 0 ? empNum((ce.magasin || [])[im]) : null;
+    lignes.push('Dépôt au magasin (grille SAV / expo) : '+(pm !== null ? '<b>'+fmt(pm)+'</b> · '+escapeHtml(ge.tranches[im].de+'–'+ge.tranches[im].a+' kg') : '<span style="color:#c0392b;">⚠ '+(!ce ? 'pas de grille SAV / expo pour ce client' : (poids > 0 ? 'poids hors grille' : 'poids à 0 kg'))+'</span>'));
+  } else if(nat === 'standard'){
     if(mode !== 'livraison'){ var e = empCalcul(ad.tarifEmporte, cl.code, poids, null); lignes.push('Emporté (grille emporté) : '+(e.ok ? '<b>'+fmt(e.montant)+'</b> · '+escapeHtml(e.tranche) : err(e))); }
     if(mode !== 'emporte') lignes.push('Livraison : pas de grille par nature, tarif sur le BL (CA forcé ou tarif Lapeyre).');
   } else {
@@ -10207,7 +10228,7 @@ async function prestaEstimer(){
 ['f-nature','f-modePrevu','f-pAdv','f-cr','f-crOrdre','f-pInstall','f-pNacelle'].forEach(function(id){ document.getElementById(id).addEventListener('change', prestaAfficher); });
 ['f-pPieces','f-pAP','f-pReprises','f-pValeur','f-crMontant','f-poids'].forEach(function(id){ document.getElementById(id).addEventListener('input', prestaEstimerBientot); });
 document.querySelectorAll('.f-crMode').forEach(function(x){ x.addEventListener('change', prestaEstimerBientot); });
-['change','blur'].forEach(function(t){ document.getElementById('f-client').addEventListener(t, function(){ prestaNatureDefautClient(); prestaEstimerBientot(); }); });
+['change','blur'].forEach(function(t){ document.getElementById('f-client').addEventListener(t, function(){ prestaNatureDefautClient(); prestaDestinationDefautClient(); prestaEstimerBientot(); }); });
 prestaRemplir({});
 
 function validate(){
@@ -17627,7 +17648,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0222';
+var APP_VERSION = '2026.0223';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){

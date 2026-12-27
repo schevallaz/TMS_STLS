@@ -1575,6 +1575,11 @@ function afficherFormulaireDepot(){
       (pr.dateImperative ? '<div class="row2">'+champ('dateImperative', 'Date impérative de livraison', { type:'date', attrs:'min="'+aujourdhuiISO()+'"' })+champ('dateImperativeMotif', 'Motif de la date impérative', { max:200 })+'</div>' : '')+
     '</div>' : '')+
     titreSection(lib('sCommande', 'Information magasin'))+'<div class="card">'+
+      '<div class="field" id="f-destinationDepot"><label class="l">Destination de la marchandise *</label><div class="cases">'+
+        '<label class="case"><input type="radio" name="destinationDepot" value="livraison"> 🚚 Livraison chez le client final</label>'+
+        '<label class="case"><input type="radio" name="destinationDepot" value="magasin"> 🏬 Livraison au magasin</label>'+
+        '<label class="case"><input type="radio" name="destinationDepot" value="emporte"> 🛍️ Retrait au dépôt STLS (emporté)</label></div>'+
+        '<div class="msgerr" id="e-destinationDepot"></div></div>'+
       depotNombre('nbReceptions', 'Nombre de réceptions prévues chez '+nomDepot)+'<div id="lignesReceptions"></div>'+
       depotNombre('nbRamasses', 'Nombre de ramasses prévues chez des fournisseurs locaux')+'<div id="lignesRamasses"></div>'+
       '<div class="aide" id="msgTotalLignes"></div>'+
@@ -1707,6 +1712,7 @@ function validerSaisieDepot(){
     if(!/^\d{4}-\d{2}-\d{2}$/.test(valeur('dateImperative')) || valeur('dateImperative') < aujourdhuiISO()) ko('dateImperative', 'Date invalide');
     if(!valeur('dateImperativeMotif')) ko('dateImperativeMotif', 'Indiquez le motif');
   }
+  if(!document.querySelector('input[name="destinationDepot"]:checked')) ko('destinationDepot', 'Choisissez la destination de la marchandise');
   var nr = parseInt(valeur('nbReceptions'), 10) || 0, nk = parseInt(valeur('nbRamasses'), 10) || 0;
   if(nr + nk < 1){ ko('nbReceptions', 'Au moins une réception ou une ramasse'); }
   else if(nr + nk > DEPOT_MAX_LIGNES) ko('nbRamasses', DEPOT_MAX_LIGNES+' lignes au maximum par fiche');
@@ -1726,7 +1732,7 @@ function validerSaisieDepot(){
 }
 var DEPOT_CHAMPS = ['numero','agence','ref','enseigne','modeleId','modeleBase','clientCode','clientNom','nature','civilite','civilitePrecision','nom','prenom','adresse1','adresse2','departement','cp','ville',
   'accesPrecisions','tel1','tel2','mail','etage','ascenseur','dateImperative','dateImperativeMotif','nbFournisseurs','lignesDepot','demandeur','certifie','statut','source','createdAt',
-  'alerteDateImperative','tarifHT','tarifTTC','tarifDetail','tarifDistanceKm','tarifDepart','tarifIncomplet'];   // v30 : alerte date impérative et tarif indicatif
+  'alerteDateImperative','tarifHT','tarifTTC','tarifDetail','tarifDistanceKm','tarifDepart','tarifIncomplet','destination'];   // v30 : alerte date impérative et tarif indicatif ; v36 : destination
 async function envoyerDepot(){
   if(envoye) return;
   var v = validerSaisieDepot(), al = el('alerte');
@@ -1743,6 +1749,7 @@ async function envoyerDepot(){
     certifie:true, statut:'nouvelle', source:'formulaire-en-ligne', createdAt:new Date().toISOString() };
   if(doc.civilite==='Autre') doc.civilitePrecision = valeur('civilitePrecision');
   if(pr.acces){ doc.etage = valeur('etage'); if((parseInt(doc.etage, 10) || 0) >= 1){ var a = document.querySelector('input[name="ascenseurDepot"]:checked'); doc.ascenseur = !!a && a.value==='oui'; } }
+  var destR = document.querySelector('input[name="destinationDepot"]:checked'); if(destR) doc.destination = destR.value;
   if(pr.dateImperative && valeur('dateImperative')){ doc.dateImperative = valeur('dateImperative'); doc.dateImperativeMotif = valeur('dateImperativeMotif'); if(depotIncoherences().some(function(c){ return c.grave; })) doc.alerteDateImperative = true; }
   if(tarifFinal && tarifFinal.statut==='ok'){
     doc.tarifHT = Math.round(tarifFinal.totalHT*100)/100; doc.tarifTTC = Math.round(tarifFinal.totalHT*120)/100; doc.tarifDetail = tarifFinal.lignes.map(function(l){ return l.libelle+' : '+fmtE(l.montant); }).concat(tarifFinal.manques).join(' ; ').slice(0, 800);
@@ -1780,6 +1787,7 @@ function controleRegleDepot(d){
   if(d.etage !== undefined && !/^\d{1,2}$/.test(d.etage)) e.push('etage'); if(d.ascenseur !== undefined && typeof d.ascenseur !== 'boolean') e.push('ascenseur');
   if(d.dateImperative !== undefined){ if(!/^\d{4}-\d{2}-\d{2}$/.test(d.dateImperative)) e.push('dateImperative'); txt('dateImperativeMotif', 1, 200); }
   if(d.alerteDateImperative !== undefined && d.alerteDateImperative !== true) e.push('alerteDateImperative');
+  if(d.destination !== undefined && ['livraison','magasin','emporte'].indexOf(d.destination) < 0) e.push('destination');
   if(d.tarifHT !== undefined){ if(!(d.tarifHT >= 0 && d.tarifHT <= 100000)) e.push('tarifHT'); if(!(d.tarifTTC >= 0 && d.tarifTTC <= 120000)) e.push('tarifTTC'); txt('tarifDetail', 0, 800); }
   var L = d.lignesDepot;
   if(!Array.isArray(L) || L.length < 1 || L.length > 10) e.push('lignesDepot : 1 à 10 lignes'); else {
