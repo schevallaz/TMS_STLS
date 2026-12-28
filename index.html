@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Gestion dépôt STLS</title>
-<meta name="app-version" content="2026.0227">
+<meta name="app-version" content="2026.0228">
 <script>
 // Ancienne étiquette (QR = lien « ?r=R000123 ») scannée avec l'appareil photo : rien de l'application n'est affiché,
 // on passe la main à STLS LOG, qui exige un compte du réseau pour lire l'étiquette.
@@ -1077,6 +1077,10 @@
       <h2 style="margin-top:16px;font-size:15px;">🧰 Prestations possibles</h2>
       <p class="hint" style="font-size:12.5px;margin:4px 0 8px;">Coche les prestations proposées à ce client : seules celles-ci seront proposées à la création de ses bons de livraison. Choisis aussi celle par défaut. Aucune case cochée = toutes les prestations sont proposées.</p>
       <div id="cli-prestaListe"></div>
+      <h2 style="margin-top:16px;font-size:15px;">🧾 Facturation</h2>
+      <div class="field"><label for="cli-periodiciteFact">Période de facturation</label>
+        <select id="cli-periodiciteFact"><option value="mensuel">Mensuelle (par défaut)</option><option value="quinzaine">À la quinzaine (1–15, 16–fin de mois)</option><option value="hebdomadaire">Hebdomadaire (du lundi au dimanche)</option><option value="comptant">Comptant (chaque jour de livraison)</option></select>
+        <div class="hint" style="font-size:12px;margin-top:4px;">Découpe les BL livrés de ce client dans Livraisons › Préparation facturation.</div></div>
       <h2 style="margin-top:16px;font-size:15px;">🏢 Entreprise</h2>
       <div class="row2">
         <div class="field">
@@ -2712,7 +2716,12 @@ function statutCommande(h, blMap, bpMap){
   // une vue (Dossier) peut fournir ses propres tables ; à défaut, ou si un document y manque, on prend les tables globales
   var bl = blNum ? ((blMap && blMap[blNum]!==undefined) ? blMap[blNum] : statutsBL[blNum]) : undefined;
   var bpFull = bpNum ? ((bpMap && bpMap[bpNum]) || bpDetails[bpNum] || null) : null, bp = bpFull ? bpFull.statut : undefined;
-  var livree = function(){ return h.statutFacturation==='facturee' ? R(60) : (h.statutFacturation==='a_facturer' ? R(50) : R(40)); };
+  var livree = function(){
+    var bd = blNum ? blDetails[blNum] : null, fb = bd && bd.facturation ? bd.facturation.statut : '';
+    if(h.statutFacturation==='facturee' || fb==='facturee') return R(60);
+    if(h.statutFacturation==='a_facturer' || fb==='a_facturer' || (bd && bd.type==='emporte')) return R(50);   // à facturer : retour de tournée validé, emporté remis
+    return R(40);
+  };
   if(h.exitedAt){
     if(blNum){
       if(bl==='livre') return livree();
@@ -5546,7 +5555,7 @@ document.getElementById('clientFicheSelect').addEventListener('change', function
     document.getElementById('cli-natureDefaut').value = '';
     document.getElementById('cli-benneRecyclage').checked = false;
     document.getElementById('cli-departTarif').value = '';
-    podClientRemplir(null); prestaClientRemplir(null);
+    podClientRemplir(null); prestaClientRemplir(null); document.getElementById('cli-periodiciteFact').value = 'mensuel';
     afficherReglagesTarifClient(null);
     return;
   }
@@ -5569,7 +5578,7 @@ document.getElementById('clientFicheSelect').addEventListener('change', function
   document.getElementById('cli-natureDefaut').value = c.natureDefaut||'';
   document.getElementById('cli-benneRecyclage').checked = !!c.benneRecyclage;
   document.getElementById('cli-departTarif').value = c.departTarif==='magasin' ? 'magasin' : '';
-  podClientRemplir(c); prestaClientRemplir(c);
+  podClientRemplir(c); prestaClientRemplir(c); document.getElementById('cli-periodiciteFact').value = ['comptant','hebdomadaire','quinzaine','mensuel'].indexOf(c.periodiciteFacturation) >= 0 ? c.periodiciteFacturation : 'mensuel';
   afficherReglagesTarifClient(c);
 });
 
@@ -5653,6 +5662,8 @@ document.getElementById('btnSaveClientFiche').addEventListener('click', async fu
   var podL = podEmailsLire(), podOn = document.getElementById('cli-podActif').checked;
   if(podOn && !podL.ok.length){ msg.textContent = '⚠ Envoi du POD activé : saisis au moins une adresse e-mail valide'; msg.style.color='var(--danger)'; return; }
   if(podOn || podL.ok.length) c.podMail = { actif: podOn, type: document.getElementById('cli-podType').value || 'sans_photos_lien', emails: podL.ok }; else delete c.podMail;
+  var perF = document.getElementById('cli-periodiciteFact').value;
+  if(perF && perF !== 'mensuel') c.periodiciteFacturation = perF; else delete c.periodiciteFacturation;
   var prL = prestaClientLire();
   if(prL.possibles.length) c.prestationsPossibles = prL.possibles; else delete c.prestationsPossibles;
   if(prL.defaut && (!prL.possibles.length || prL.possibles.indexOf(prL.defaut) >= 0)) c.prestationDefaut = prL.defaut; else delete c.prestationDefaut;
@@ -8449,7 +8460,7 @@ async function createBonLivraisonEmporteFromBP(numero){
     validationExploitant: { valide:true, par:sv.par||currentIdentity(), le:leSortie, motif:'Emporté client : pas de validation de tournée' },
     tourneeId: '', bpOrigine: numero,
     livraison: { le: leSortie, par: sv.par||currentIdentity(), mode: 'emporte', bp: numero },
-    facturation: clientCode ? { clientCode: clientCode, mode: 'standard' } : { mode: 'standard' },
+    facturation: Object.assign(clientCode ? { clientCode: clientCode, mode: 'standard' } : { mode: 'standard' }, { statut: 'a_facturer', aFacturerLe: new Date().toISOString(), aFacturerOrigine: 'emporte' }),
     historiqueAffectations: [{ action:'emporte', bp:numero, par:sv.par||currentIdentity(), le:leSortie }],
     createdAt: new Date().toISOString(), createdPar: currentIdentity()
   };
@@ -17747,7 +17758,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0227';
+var APP_VERSION = '2026.0228';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){

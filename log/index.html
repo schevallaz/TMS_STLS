@@ -75,7 +75,7 @@
 // Les étiquettes portent un QR « STLS1.… » qui n'est pas un lien : scanné avec l'appareil photo d'un téléphone, il ne mène nulle part.
 // STLS LOG (compte du réseau obligatoire) le lit : flux de l'étiquette pour son agence, déclaration d'un colis dévoyé pour tout le réseau.
 // Les anciennes étiquettes (QR = lien « ?r=… ») sont renvoyées ici par le TMS et ne s'ouvrent qu'après connexion.
-var VERSION = '1.2';
+var VERSION = '1.3';
 var firebaseConfig = {
   apiKey: "AIzaSyDEOdOoZyWmKZyDDe6c83TBBiMQUF5z1Qk",
   authDomain: "gestion-depot-de9a4.firebaseapp.com",
@@ -89,7 +89,7 @@ var U = { user: null, compte: null, agences: [], etiquette: null, fiche: null, f
   retraits: null, types: [], retrait: null, retraitCmds: null, signature: '' };
 var ZONE_EMPORTE = 'ZONE EMPORTÉ';
 var STATUTS = { 5:['En attente de réception','#6b7280'], 8:['À ramasser','#6b7280'], 10:['À quai','#2563eb'], 15:['En stock','#0f9d58'], 20:['En préparation','#e8792e'], 25:['Prête à sortir','#b45309'],
-  30:['En livraison','#7c3aed'], 35:['Retour','#c0392b'], 40:['Livrée','#0f6b57'], 50:['Livrée','#0f6b57'], 60:['Facturée','#1b2a4a'], 99:['Annulée','#6b7280'] };
+  30:['En livraison','#7c3aed'], 35:['Retour','#c0392b'], 40:['Livrée','#0f6b57'], 50:['À facturer','#a16207'], 60:['Facturée','#1b2a4a'], 99:['Annulée','#6b7280'] };
 
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); }
 function $(id){ return document.getElementById(id); }
@@ -172,7 +172,8 @@ function ecranAccueil(){
 function statutSimple(d){
   if(!d) return null;
   if(d.deletedAt) return 99;
-  if(d.statutFacturation === 'facture') return 60;
+  if(d.statutFacturation === 'facture' || d.statutFacturation === 'facturee') return 60;
+  if(d.statutFacturation === 'a_facturer') return 50;
   if(d.livreLe || d.statutLivraison === 'livre') return 40;
   if(d.exitedAt) return 30;
   var aff = d.itemAffectation || {}, types = Object.keys(aff).map(function(k){ return (aff[k]||{}).type; });
@@ -468,6 +469,7 @@ async function validerRemise(){
       });
     }
     await agCol().collection('bonsLivraison').doc(b.numero).set({ statut: 'livre', retraitRemisLe: le,   // lu par l'agent du NAS pour l'envoi du POD
+      facturation: { statut: 'a_facturer', aFacturerLe: le, aFacturerPar: par, aFacturerOrigine: 'remise_comptoir' },   // ST 50 : à facturer
       livraison: { le: le, par: par, mode: 'retrait', recepteur: nom, photo: U.photo, signature: U.signature, reserves: res, source: 'STLS LOG' },
       retrait: Object.assign({}, b.retrait || {}, { remis: { le: le, par: par, recepteur: nom } }) }, { merge: true });
     U.photo = ''; U.signature = ''; U.retrait = null;

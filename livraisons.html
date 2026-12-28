@@ -453,12 +453,14 @@
   <section id="tab-facturation" style="display:none;">
     <div class="card">
       <h2>💶 Préparation de la facturation</h2>
-      <p class="hint" style="margin:0 0 12px;">BL livrés sur le mois. Aucun BL ne part en facturation sans valeur (tarif, CA forcé) ni motif de valeur 0 (port payé, port retour, port en service).</p>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;">
-        <button type="button" class="liv-fl" data-factmois="-1" title="Mois précédent">‹</button>
-        <input type="month" id="factMois" style="padding:7px 9px;border:1px solid var(--line-strong);border-radius:8px;font:inherit;font-size:14px;">
-        <button type="button" class="liv-fl" data-factmois="1" title="Mois suivant">›</button>
-        <select id="factClient" style="flex:1;min-width:180px;padding:8px 9px;border:1px solid var(--line-strong);border-radius:8px;font:inherit;font-size:14px;background:#fff;"></select>
+      <p class="hint" style="margin:0 0 12px;">Les BL livrés passent à facturer (ST 50) au retour de tournée validé, ou dès la remise d'un emporté. Choisis un client : sa période de facturation (fiche client) découpe les BL, tu coches ceux à facturer et ils passent au statut 60. Aucun BL ne part en facturation sans valeur (tarif, CA forcé) ni motif de valeur 0.</p>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+        <select id="factClient" style="flex:1;min-width:220px;padding:8px 9px;border:1px solid var(--line-strong);border-radius:8px;font:inherit;font-size:14px;background:#fff;"></select>
+      </div>
+      <div id="factPeriodeNav" style="display:none;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;">
+        <button type="button" class="liv-fl" data-factper="-1" title="Période précédente">‹</button>
+        <span id="factPeriodeLib" style="font-size:14px;"></span>
+        <button type="button" class="liv-fl" data-factper="1" title="Période suivante">›</button>
       </div>
       <div id="factPrepCorps"></div>
     </div>
@@ -695,7 +697,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0136';
+var APP_VERSION = '2026.0137';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -1921,7 +1923,8 @@ function factTarifAuto(b){
     var clS = factClientDuBL(b), recS = factReceptionIso(b), joursS = recS ? empJoursEntre(recS, factSortieIso(b)) : null;
     var xs = empCalculColonne(state.base.tarifEmporte, clS ? clS.code : '', +b.poidsTotal || 0, joursS, prModeT === 'client' ? 'magasin' : 'depot');
     if(!xs.ok) return { source: 'Grille SAV / expo ('+(prModeT === 'client' ? 'dépôt au magasin' : 'emporté dépôt')+')', montant: null, aCompleter: true, raison: xs.raison };
-    return { source: xs.libelle+(joursS === null ? ' (date de réception inconnue : stockage non compté)' : ''), montant: xs.montant, aCompleter: false };
+    return { source: xs.libelleBase+(joursS === null ? ' (date de réception inconnue : stockage non compté)' : ''), montant: xs.base, aCompleter: false,
+      stockage: xs.semaines > 0 ? { semaines: xs.semaines, unit: xs.stockageUnit, montant: xs.stockage, libelle: 'Stockage '+xs.semaines+' sem. au-delà de la franchise' } : null };
   }
   if(!t && factFamille(b)){   // commande de nature « Cuisine » ou « Salle de bain » : grille du client (Tarifs › Grilles par nature)
     var xc = factCuisineCalcul(b), rec = factReceptionIso(b);
@@ -1933,7 +1936,8 @@ function factTarifAuto(b){
     var jours = rec2 ? empJoursEntre(rec2, factSortieIso(b)) : null;
     var x = empCalcul(state.base.tarifEmporte, cl ? cl.code : '', +b.poidsTotal || 0, jours);
     if(!x.ok) return { source: 'Grille emporté', montant: null, aCompleter: true, raison: x.raison };
-    return { source: x.libelle+(jours === null ? ' (date de réception inconnue : stockage non compté)' : ''), montant: x.montant, aCompleter: false };
+    return { source: 'Grille emporté '+x.tranche+(jours === null ? ' (date de réception inconnue : stockage non compté)' : ''), montant: x.base, aCompleter: false,
+      stockage: x.semaines > 0 ? { semaines: x.semaines, unit: x.stockageUnit, montant: x.stockage, libelle: 'Stockage '+x.semaines+' sem. au-delà de la franchise' } : null };
   }
   if(!t) return null;
   return { source: 'Tarif Lapeyre', montant: t.statut === 'ok' ? (+t.aFacturerHt || 0) : null, aCompleter: t.statut !== 'ok' };
@@ -1993,7 +1997,7 @@ function empCalculColonne(g, clientCode, poids, joursStockage, col){
   var su = empNum((c.stockage || [])[i]);
   if(sem > 0 && su === null) return { ok:false, raison:'prix Stockage manquant pour la tranche '+tr };
   var st = sem > 0 ? empR2(sem * su) : 0;
-  return { ok:true, base:base, tranche:tr, semaines:sem, stockage:st, montant:empR2(base + st), libelle:'Grille SAV / expo · '+lib+' '+tr+(sem > 0 ? ' + stockage '+sem+' sem.' : '') };
+  return { ok:true, base:base, tranche:tr, semaines:sem, stockageUnit:su, stockage:st, montant:empR2(base + st), libelle:'Grille SAV / expo · '+lib+' '+tr+(sem > 0 ? ' + stockage '+sem+' sem.' : ''), libelleBase:'Grille SAV / expo · '+lib+' '+tr };
 }
 // ==== BLOC PARTAGÉ « grille cuisine » — identique dans tarifs.html, livraisons.html et index.html ====
 // Réception + livraison ou emporté de CUISINE (électroménager compris), de SALLE DE BAIN, de DRESSING ou d'ÉLECTROMÉNAGER (à la pièce). Tranches et zones A/B/C
@@ -2147,8 +2151,16 @@ function factCalcul(b){
   else if(auto && auto.montant !== null){ base = auto.montant; source = auto.source; }
   if(base === null) return { statut: 'bloque', raison: auto && auto.raison ? auto.raison+' : CA forcé à saisir' : auto && auto.aCompleter ? 'Tarif automatique incomplet : CA forcé à saisir' : 'CA manquant' };
   var ts = supps.reduce(function(s, x){ return s + (+x.montantHt || 0); }, 0);
-  return { statut: 'ok', base: base, source: source, supplements: ts, totalHt: Math.round((base + ts)*100)/100,
-    libelle: source+' '+factEur(base)+(ts ? ' + suppléments '+factEur(ts) : '') };
+  // stockage au-delà de la franchise : ligne à part, que l'on peut passer « en service » (motif obligatoire)
+  var stk = auto && auto.stockage ? auto.stockage : null, stM = 0, stLib = '';
+  if(stk){
+    if(f.stockageEnService){
+      if(!String(f.stockageMotif || '').trim()) return { statut: 'bloque', raison: 'Motif manquant : stockage en service' };
+      stLib = ' + stockage en service ('+stk.semaines+' sem.)';
+    } else { stM = +stk.montant || 0; stLib = ' + stockage '+factEur(stM); }
+  }
+  return { statut: 'ok', base: base, source: source, supplements: ts, stockage: stM, stockageDetail: stk, stockageEnService: !!(stk && f.stockageEnService), totalHt: Math.round((base + stM + ts)*100)/100,
+    libelle: source+' '+factEur(base)+stLib+(ts ? ' + suppléments '+factEur(ts) : '') };
 }
 function factResumeHtml(b){
   var r = factCalcul(b);
@@ -2233,6 +2245,13 @@ function renderBLFacturation(numero){
     h += factCuisineHtml(numero, b, f, apercu, auto, champ);
     var crF = crDuBL(b); if(crF) h += '<div style="margin:0 0 10px;padding:8px 10px;border:1px solid #e0b100;background:#fff8dc;border-radius:9px;font-size:13px;">💶 <b>Contre-remboursement à encaisser : '+(crF.montant > 0 ? factEur(crF.montant) : 'montant à vérifier')+'</b>'+(crF.ordreLibelle ? ' · à l\'ordre de '+escapeHtml(crF.ordreLibelle) : '')+(crF.modes && crF.modes.length ? ' · '+escapeHtml(crF.modes.map(function(m){ return CR_MODES_LIB[m] || m; }).join(', ')) : '')+(crF.texte ? '<br><span class="hint" style="margin:0;">Agenda Lapeyre : « '+escapeHtml(crF.texte)+' »</span>' : '')+(crF.detail && crF.detail.length > 1 ? '<br><span class="hint" style="margin:0;">'+crF.detail.map(function(x){ return escapeHtml(x.commande)+' : '+factEur(x.montant); }).join(' · ')+'</span>' : '')+'<br><span class="hint" style="margin:0;">Encaissé par le chauffeur à la livraison, en plus de la facture STLS.</span></div>';
     h += '<div class="field"><label>CA forcé (€ HT)'+(auto && auto.montant !== null ? ' — remplace le tarif automatique' : '')+'</label><input type="number" min="0" step="0.01" inputmode="decimal" data-fact="caForceHt" data-numero="'+numero+'" value="'+(f.caForceHt != null ? f.caForceHt : '')+'" style="'+champ+'"></div>';
+    var stkA = auto && auto.stockage;
+    if(stkA){
+      h += '<div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 10px;background:#fafaf7;">'+
+        '<div style="display:flex;gap:8px;align-items:center;"><span style="flex:1;font-size:13.5px;font-weight:600;">📦 '+escapeHtml(stkA.libelle)+(stkA.unit != null ? ' <small style="font-weight:400;color:var(--ink-soft);">('+factEur(stkA.unit)+' / sem.)</small>' : '')+'</span><b style="'+(f.stockageEnService ? 'text-decoration:line-through;color:var(--ink-soft);' : '')+'">'+factEur(stkA.montant)+' HT</b></div>'+
+        '<label style="display:flex;gap:8px;align-items:center;font-weight:400;margin:8px 0 0;"><input type="checkbox" data-fact="stockageEnService" data-numero="'+numero+'"'+(f.stockageEnService ? ' checked' : '')+' style="width:18px;height:18px;"> Passer le stockage en service (non facturé)</label>'+
+        (f.stockageEnService ? '<input type="text" data-fact="stockageMotif" data-numero="'+numero+'" value="'+escapeHtml(f.stockageMotif || '')+'" placeholder="Motif (obligatoire), ex. retard imputable à STLS" style="'+champ+'margin-top:6px;">' : '')+'</div>';
+    }
     h += '<div style="font-weight:600;font-size:13px;margin:6px 0 4px;">Suppléments</div>';
     h += f.supplements.length ? f.supplements.map(function(s, i){
       return '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;"><span style="flex:1;font-size:13.5px;">'+escapeHtml(s.libelle)+(s.horsGrille ? ' <small style="color:#9a6700;">(pas de montant dans la grille de ce client)</small>' : '')+'</span>'+
@@ -2260,13 +2279,15 @@ function renderBLFacturation(numero){
   h += '<div class="fact-total fact-'+r.statut+'">'+(r.statut === 'ok' ? 'À facturer : <strong>'+factEur(r.totalHt)+' HT</strong> <small>'+escapeHtml(r.libelle)+'</small>' :
     (r.statut === 'zero' ? 'Valeur 0 : '+escapeHtml(r.libelle) : '⛔ Bloqué à la facturation : '+escapeHtml(r.raison)))+'</div>';
   if(b.facturation && b.facturation.majLe) h += '<div class="hint" style="font-size:11.5px;">Dernière modification : '+escapeHtml(b.facturation.majPar||'')+' le '+escapeHtml(String(b.facturation.majLe).slice(0, 16).replace('T', ' à '))+'</div>';
-  h += '<div class="btn-row"><button type="button" class="btn accent" data-fact-enreg data-numero="'+numero+'" style="width:100%;">Enregistrer la facturation</button></div>';
+  var stF = factStatutBL(b);
+  if(stF === 60) h += '<div class="hint" style="background:#eef2f6;border:1px solid #c9d3e3;border-radius:8px;padding:8px 10px;">🔒 BL facturé le '+escapeHtml(fmtDate(String((b.facturation||{}).factureeLe||'').slice(0, 10)))+' (lot '+escapeHtml((b.facturation||{}).lot || '—')+') : la facturation n\'est plus modifiable.</div>';
+  else h += '<div class="btn-row"><button type="button" class="btn accent" data-fact-enreg data-numero="'+numero+'" style="width:100%;">Enregistrer la facturation</button></div>';
   box.innerHTML = h;
   renderBLRetour(numero);   // la reprise apparaît dès que le mode « port retour » est choisi
 }
 document.addEventListener('input', function(ev){
   var k = ev.target.getAttribute && ev.target.getAttribute('data-fact'), numero = k && ev.target.getAttribute('data-numero');
-  if(!k || !numero || ['caForceHt', 'suppMontant', 'tiersPayeur', 'articleRepris', 'motif', 'distanceKm', 'nbAP', 'nbPieces', 'nbReprises', 'valeurMarchandise'].indexOf(k) < 0) return;
+  if(!k || !numero || ['caForceHt', 'suppMontant', 'tiersPayeur', 'articleRepris', 'motif', 'stockageMotif', 'distanceKm', 'nbAP', 'nbPieces', 'nbReprises', 'valeurMarchandise'].indexOf(k) < 0) return;
   var f = factBrouillon(numero), v = ev.target.value;
   if(k === 'distanceKm'){ f.distanceKm = v === '' ? null : Math.round(parseFloat(v)*10)/10; f.distanceInfo = 'saisie à la main'; }
   else if(k === 'nbAP' || k === 'nbPieces' || k === 'nbReprises') f[k] = v === '' ? null : Math.max(0, parseInt(v, 10) || 0);
@@ -2282,7 +2303,7 @@ document.addEventListener('input', function(ev){
 document.addEventListener('change', function(ev){
   var k = ev.target.getAttribute && ev.target.getAttribute('data-fact'), numero = k && ev.target.getAttribute('data-numero');
   if(numero && (k === 'distanceKm' || k === 'nbAP' || k === 'nbPieces' || k === 'nbReprises' || k === 'valeurMarchandise')){ renderBLFacturation(numero); return; }   // détail du calcul cuisine mis à jour en quittant le champ
-  if(!k || !numero || ['mode', 'clientCode', 'reglement', 'payeur', 'grille', 'nacelle', 'installation', 'adValorem'].indexOf(k) < 0) return;
+  if(!k || !numero || ['mode', 'clientCode', 'reglement', 'payeur', 'grille', 'nacelle', 'installation', 'adValorem', 'stockageEnService'].indexOf(k) < 0) return;
   var f = factBrouillon(numero);
   f[k] = ev.target.type === 'checkbox' ? ev.target.checked : ev.target.value;
   if(k === 'grille' && !f.grille) delete f.grille;
@@ -2309,7 +2330,10 @@ document.addEventListener('click', async function(ev){
   if(e){
     var n3 = e.getAttribute('data-numero'), f3 = factBrouillon(n3);
     var boiteBL = e.closest('[id^="bl-panel-"],[id^="bltab-panel-"]'), boiteId = boiteBL ? boiteBL.id : 'bl-panel-'+n3;
-    if(f3.mode !== 'standard'){ f3.caForceHt = null; f3.supplements = []; }   // modes à valeur 0 : aucune taxation supplémentaire
+    var bonV = state.bons.find(function(x){ return x.numero === n3; });
+    if(bonV && factStatutBL(bonV) === 60){ banner('BL '+n3+' déjà facturé : facturation non modifiable'); return; }
+    if(f3.mode !== 'standard'){ f3.caForceHt = null; f3.supplements = []; delete f3.stockageEnService; delete f3.stockageMotif; }   // modes à valeur 0 : aucune taxation supplémentaire
+    if(!f3.stockageEnService) delete f3.stockageMotif;
     if(f3.mode !== 'port_paye' && !(f3.mode === 'port_retour' && f3.payeur === 'tiers')) delete f3.tiersPayeur;
     if(f3.mode !== 'port_retour'){ delete f3.articleRepris; delete f3.reglement; delete f3.payeur; }
     if(f3.mode !== 'en_service') delete f3.motif;
@@ -3050,7 +3074,7 @@ async function suiviValiderRetour(instId){
     if(r.etat === 'livre' && !r.manuel){
       var mine = evs.filter(function(e){ return e.bl === b.numero; }), resv = mine.filter(function(e){ return e.type === 'reserves'; }).slice(-1)[0];
       resv = resv && resv.aReserves ? resv : null;
-      await saveBonPatch(b.numero, { statut: 'livre',
+      await saveBonPatch(b.numero, { statut: 'livre', facturation: factMarqueAFacturer(b, now, par, 'retour_tournee'),
         livraison: { le: r.ev.dateHeureAppareil || now, par: (inst.livreur||{}).nom || 'Chauffeur', source: 'livreur', validePar: par, valideLe: now, instanceId: inst.id, reserves: resv ? (resv.description || 'oui') : null },
         historiqueAffectations: (b.historiqueAffectations||[]).concat([{ action: 'livraison', instanceId: inst.id, par: par, le: now, source: 'retour_tournee' }]) });
     } else if(r.etat === 'echec'){
@@ -3061,7 +3085,7 @@ async function suiviValiderRetour(instId){
         var factQ = Object.assign({}, b.facturation || {});
         if(stlsF){ factQ.mode = 'en_service'; factQ.motif = motif+' (faute STLS, marchandise ramenée au quai du client)'; }
         else factQ.motif = (factQ.motif ? factQ.motif+' — ' : '')+'Facturé : '+motif+' (erreur de la contremarque, marchandise ramenée au quai du client)';
-        await saveBonPatch(b.numero, { statut: 'livre', facturation: factQ,
+        await saveBonPatch(b.numero, { statut: 'livre', facturation: factMarqueAFacturer(Object.assign({}, b, { facturation: factQ }), now, par, 'retour_tournee'),
           livraison: { le: (r.ev && r.ev.dateHeureAppareil) || now, par: (inst.livreur||{}).nom || 'Chauffeur', source: 'livreur', validePar: par, valideLe: now, instanceId: inst.id, mode: 'retour_quai_client', responsabilite: stlsF ? 'stls' : 'contremarque', motifEchec: motif, libelle: libQ },
           historiqueAffectations: (b.historiqueAffectations||[]).concat([{ action: 'retour_quai_client', instanceId: inst.id, par: par, le: now, responsabilite: stlsF ? 'stls' : 'contremarque', motif: motif }]) });
       } else if(chE === 'depot'){
@@ -3771,70 +3795,212 @@ function blAdresseSelonPresta(b, numero, t){
     if(avant){ ecrire(avant); delete blAdrMemo[numero]; if(info) info.innerHTML += '<br><span style="color:var(--ink-soft);">Adresse de la contremarque remise.</span>'; }
   }
 }
-// ---------- Facturation, bloc 2 : écran préparatif avec blocage ----------
-// BL livrés sur la période. Un BL sans valeur (tarif / CA forcé) ni motif de valeur 0 est bloqué, et son client
-// avec lui : le client n'est facturable qu'une fois tous ses BL corrigés. La correction se fait ici, sans quitter l'écran.
-var factPrep = (function(){ var d = new Date(); return { mois: d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'), client: '', voirPrepares: false }; })();
-function factDateLivraison(b){ return (b.livraison && b.livraison.le ? String(b.livraison.le).slice(0, 10) : '') || b.dateLivraisonPrevue || ''; }
-function factBLsPeriode(){
-  return state.bons.filter(function(b){ return b.statut === 'livre' && factDateLivraison(b).slice(0, 7) === factPrep.mois; });
-}
+// ---------- Facturation : statuts 40 → 50 → 60, périodes par client, relevé PDF et export EBP ----------
+// ST 40 : BL livré, pas encore passé à facturer. ST 50 : à facturer (au retour de tournée validé, à la remise d'un emporté,
+// ou à la main). ST 60 : facturé, par lot (relevé PDF + fichier pour EBP Gestion Commerciale). La période de facturation
+// vient de la fiche client (Gestion Dépôt › Clients › Fiche client détaillée) : comptant, hebdomadaire, quinzaine, mensuel (défaut).
+var FACT_PERIODICITES = { comptant: 'Comptant', hebdomadaire: 'Hebdomadaire', quinzaine: 'Quinzaine', mensuel: 'Mensuel' };
+var factPrep = { client: '', ref: todayIso(), sel: {}, sel40: {} };
+function factDateLivraison(b){ return (b.livraison && b.livraison.le ? String(b.livraison.le).slice(0, 10) : '') || (b.retraitRemisLe ? String(b.retraitRemisLe).slice(0, 10) : '') || b.dateLivraisonPrevue || ''; }
 function factCleClient(b){ var c = factClientDuBL(b); return c ? c.code : ''; }
+function factStatutBL(b){
+  var f = (b && b.facturation) || {};
+  if(f.statut === 'facturee') return 60;
+  if(!b || b.statut !== 'livre') return null;
+  if(f.statut === 'a_facturer') return 50;
+  if(b.type === 'emporte' || (typeof blEstRetrait === 'function' && blEstRetrait(b))) return 50;   // emporté remis au comptoir : à facturer tout de suite
+  return 40;
+}
+function factMarqueAFacturer(b, le, par, origine){
+  var f = Object.assign({}, (b && b.facturation) || {});
+  if(f.statut === 'facturee') return f;
+  if(!f.clientCode){ var c = factClientDuBL(b); if(c) f.clientCode = c.code; }
+  f.statut = 'a_facturer'; f.aFacturerLe = le; f.aFacturerPar = par || ''; f.aFacturerOrigine = origine || '';
+  return f;
+}
+function factPeriodicite(code){ var c = (state.base.clients || []).find(function(x){ return x.code === code; }); var p = c && c.periodiciteFacturation; return FACT_PERIODICITES[p] ? p : 'mensuel'; }
+function factIsoJ(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function factPeriode(type, ref){
+  var d = new Date(String(ref || todayIso()).slice(0, 10)+'T12:00:00'), y = d.getFullYear(), m = d.getMonth(), du, au, lib;
+  var mois = function(x){ return x.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }); };
+  if(type === 'comptant'){ du = au = factIsoJ(d); lib = d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); }
+  else if(type === 'hebdomadaire'){ var l = new Date(d); l.setDate(d.getDate() - ((d.getDay() + 6) % 7)); var di = new Date(l); di.setDate(l.getDate() + 6); du = factIsoJ(l); au = factIsoJ(di); lib = 'semaine du '+fmtDate(du)+' au '+fmtDate(au); }
+  else if(type === 'quinzaine'){ var p1 = d.getDate() <= 15; du = factIsoJ(new Date(y, m, p1 ? 1 : 16, 12)); au = factIsoJ(p1 ? new Date(y, m, 15, 12) : new Date(y, m + 1, 0, 12)); lib = (p1 ? '1re' : '2e')+' quinzaine de '+mois(d); }
+  else { du = factIsoJ(new Date(y, m, 1, 12)); au = factIsoJ(new Date(y, m + 1, 0, 12)); lib = mois(d); }
+  return { type: type, du: du, au: au, libelle: lib };
+}
+function factDecalerPeriode(type, ref, sens){
+  var P = factPeriode(type, ref), d = new Date((sens < 0 ? P.du : P.au)+'T12:00:00'); d.setDate(d.getDate() + (sens < 0 ? -1 : 1));
+  return factIsoJ(d);
+}
+function factLivresClient(code){ return state.bons.filter(function(b){ return (b.statut === 'livre' || factStatutBL(b) === 60) && factCleClient(b) === code; }); }
 function renderFacturationTab(){
   var el = document.getElementById('factPrepCorps'); if(!el) return;
-  document.getElementById('factMois').value = factPrep.mois;
-  var tous = factBLsPeriode(), groupes = {};
-  if(tous.some(function(b){ return factIdsCommandes(b).some(function(id){ return !(id in factRec); }); })) factChargerReceptions(tous, renderFacturationTab);   // nature cuisine + dates de réception
-  tous.forEach(function(b){
+  var livres = state.bons.filter(function(b){ var s = factStatutBL(b); return s === 40 || s === 50; }), groupes = {};
+  if(livres.some(function(b){ return factIdsCommandes(b).some(function(id){ return !(id in factRec); }); })) factChargerReceptions(livres, renderFacturationTab);   // nature cuisine + dates de réception
+  livres.forEach(function(b){
     var k = factCleClient(b), c = factClientDuBL(b);
-    if(!groupes[k]) groupes[k] = { code: k, nom: c ? (c.nom || c.code) : 'Client à déterminer', bls: [] };
-    groupes[k].bls.push(b);
+    if(!groupes[k]) groupes[k] = { code: k, nom: c ? (c.nom || c.code) : 'Client à déterminer', l40: [], l50: [] };
+    groupes[k][factStatutBL(b) === 50 ? 'l50' : 'l40'].push(b);
   });
-  var liste = Object.keys(groupes).map(function(k){
-    var g = groupes[k];
-    g.calc = g.bls.map(function(b){ return { b: b, r: factCalcul(b) }; });
-    g.bloques = g.calc.filter(function(x){ return x.r.statut === 'bloque'; });
-    g.total = g.calc.reduce(function(s, x){ return s + (x.r.statut === 'ok' ? x.r.totalHt : 0); }, 0);
-    g.prepare = g.bls.length && g.bls.every(function(b){ return b.facturation && b.facturation.preparation && b.facturation.preparation.mois === factPrep.mois; });
-    return g;
-  }).sort(function(a, b){ return (b.bloques.length ? 1 : 0) - (a.bloques.length ? 1 : 0) || a.nom.localeCompare(b.nom, 'fr'); });
-  // filtre client
-  var sel = document.getElementById('factClient'), opts = '<option value="">Tous les clients</option>'+liste.map(function(g){ return '<option value="'+escapeHtml(g.code || '__sans')+'"'+((g.code || '__sans') === factPrep.client ? ' selected' : '')+'>'+escapeHtml(g.nom)+'</option>'; }).join('');
+  var liste = Object.keys(groupes).map(function(k){ return groupes[k]; }).sort(function(a, b){ return a.nom.localeCompare(b.nom, 'fr'); });
+  var sel = document.getElementById('factClient'), clientsTous = (state.base.clients || []).filter(function(c){ return c.actif !== false || groupes[c.code]; });
+  var opts = '<option value="">Tous les clients (vue d\'ensemble)</option>'+(groupes[''] ? '<option value="__sans"'+(factPrep.client === '__sans' ? ' selected' : '')+'>Client à déterminer</option>' : '')+
+    clientsTous.slice().sort(function(a, b){ return String(a.nom || a.code).localeCompare(String(b.nom || b.code), 'fr'); }).map(function(c){ return '<option value="'+escapeHtml(c.code)+'"'+(c.code === factPrep.client ? ' selected' : '')+'>'+escapeHtml(c.nom || c.code)+(groupes[c.code] ? ' ('+(groupes[c.code].l50.length + groupes[c.code].l40.length)+')' : '')+'</option>'; }).join('');
   if(sel.innerHTML !== opts) sel.innerHTML = opts;
-  if(factPrep.client) liste = liste.filter(function(g){ return (g.code || '__sans') === factPrep.client; });
-  var nbBloques = liste.reduce(function(s, g){ return s + g.bloques.length; }, 0);
-  var clientsOk = liste.filter(function(g){ return !g.bloques.length && g.code; });
-  var totalOk = clientsOk.reduce(function(s, g){ return s + g.total; }, 0);
-  var h = '<div class="fact-kpis">'+
-    '<div><b>'+tous.length+'</b><small>BL livrés sur la période</small></div>'+
-    '<div class="'+(nbBloques ? 'neg' : '')+'"><b>'+nbBloques+'</b><small>BL bloqués</small></div>'+
-    '<div><b>'+clientsOk.length+' / '+liste.length+'</b><small>clients facturables</small></div>'+
-    '<div><b>'+factEur(totalOk)+'</b><small>HT facturable</small></div></div>';
-  if(!tous.length) h += '<div class="empty">Aucun BL livré sur cette période.</div>';
-  // BL bloqués, avec correction sur place
-  var bloques = []; liste.forEach(function(g){ g.bloques.forEach(function(x){ bloques.push(x); }); });
+  var nav = document.getElementById('factPeriodeNav');
+  if(!factPrep.client){
+    if(nav) nav.style.display = 'none';
+    var n50 = 0, n40 = 0, tot = 0, nBl = 0;
+    var lignes = liste.map(function(g){
+      var type = factPeriodicite(g.code), P = factPeriode(type, todayIso()), dus = g.l50.filter(function(b){ return factDateLivraison(b) <= P.au; });
+      var calc = dus.map(function(b){ return factCalcul(b); }), bl = calc.filter(function(r){ return r.statut === 'bloque'; }).length, t = calc.reduce(function(s, r){ return s + (r.statut === 'ok' ? r.totalHt : 0); }, 0);
+      n50 += g.l50.length; n40 += g.l40.length; tot += t; nBl += bl;
+      return '<tr class="fact-ligne-client" data-fact-client="'+escapeHtml(g.code || '__sans')+'" style="cursor:pointer;"><td><b>'+escapeHtml(g.nom)+'</b></td><td>'+(g.code ? FACT_PERIODICITES[type] : '—')+'</td><td>'+(g.code ? escapeHtml(P.libelle) : '—')+'</td>'+
+        '<td style="text-align:center;">'+g.l40.length+'</td><td style="text-align:center;">'+g.l50.length+'</td><td style="text-align:center;" class="'+(bl ? 'neg' : '')+'">'+(bl || '')+'</td><td style="text-align:right;">'+factEur(t)+'</td></tr>';
+    }).join('');
+    el.innerHTML = '<div class="fact-kpis"><div><b>'+n40+'</b><small>livrés, pas encore à facturer (ST 40)</small></div><div><b>'+n50+'</b><small>à facturer (ST 50)</small></div><div class="'+(nBl ? 'neg' : '')+'"><b>'+nBl+'</b><small>BL bloqués</small></div><div><b>'+factEur(tot)+'</b><small>HT à facturer sur les périodes en cours</small></div></div>'+
+      (liste.length ? '<table class="fact-tab"><thead><tr><th>Client</th><th>Période</th><th>Période en cours</th><th style="text-align:center;">ST 40</th><th style="text-align:center;">ST 50</th><th style="text-align:center;">Bloqués</th><th style="text-align:right;">€ HT dus</th></tr></thead><tbody>'+lignes+'</tbody></table>'+
+        '<p class="hint" style="margin-top:8px;">Clique sur un client pour choisir sa période et facturer ses BL. « € HT dus » compte les BL à facturer livrés jusqu\'à la fin de sa période en cours.</p>' : '<div class="empty">Aucun BL livré en attente de facturation.</div>');
+    return;
+  }
+  // ---- un client ----
+  var code = factPrep.client === '__sans' ? '' : factPrep.client, g = groupes[code] || { code: code, nom: '', l40: [], l50: [] };
+  var cl = (state.base.clients || []).find(function(x){ return x.code === code; }), type = code ? factPeriodicite(code) : 'mensuel', P = factPeriode(type, factPrep.ref);
+  if(nav){ nav.style.display = 'flex'; document.getElementById('factPeriodeLib').innerHTML = '<b>'+escapeHtml(P.libelle)+'</b> <small style="color:var(--ink-soft);">· facturation '+FACT_PERIODICITES[type].toLowerCase()+(cl && !cl.periodiciteFacturation ? ' (par défaut)' : '')+'</small>'; }
+  var dus = g.l50.filter(function(b){ return factDateLivraison(b) <= P.au; }).sort(function(a, b){ return factDateLivraison(a).localeCompare(factDateLivraison(b)); });
+  var calc = dus.map(function(b){ return { b: b, r: factCalcul(b) }; }), bloques = calc.filter(function(x){ return x.r.statut === 'bloque'; });
+  var choisis = calc.filter(function(x){ return x.r.statut !== 'bloque' && factPrep.sel[x.b.numero] !== false; }), totSel = choisis.reduce(function(s, x){ return s + (x.r.statut === 'ok' ? x.r.totalHt : 0); }, 0);
+  var h = '';
+  if(!code) h += '<div class="hint" style="color:#c0392b;font-weight:600;margin-bottom:8px;">⛔ Ces BL n\'ont pas de client facturé : corrige-les ci-dessous avant de pouvoir les facturer.</div>';
   if(bloques.length){
     h += '<h3 class="fact-h3 neg">⛔ BL bloqués ('+bloques.length+') — à corriger avant facturation</h3>';
     h += bloques.map(function(x){ return factLigneBloqueeHtml(x.b, x.r); }).join('');
   }
-  // clients
-  h += liste.length ? '<h3 class="fact-h3">Par client</h3>' : '';
-  h += liste.map(function(g){
-    var etat = !g.code ? '<span class="neg">⛔ client à déterminer</span>' : (g.bloques.length ? '<span class="neg">⛔ '+g.bloques.length+' BL bloqué'+(g.bloques.length > 1 ? 's' : '')+' : non facturable</span>' : (g.prepare ? '<span style="color:var(--accent);">✓ préparé</span>' : '<span style="color:var(--accent);">✅ facturable</span>'));
-    return '<details class="fact-client"'+(factPrep.client ? ' open' : '')+'><summary><span class="nom">'+escapeHtml(g.nom)+'</span><span>'+g.bls.length+' BL</span><span><b>'+factEur(g.total)+'</b> HT</span>'+etat+'</summary>'+
-      '<table class="fact-tab"><thead><tr><th>Livré le</th><th>BL</th><th>Contremarque</th><th>Facturation</th><th style="text-align:right;">€ HT</th></tr></thead><tbody>'+
-      g.calc.map(function(x){
-        var b = x.b, r = x.r;
-        return '<tr class="'+(r.statut === 'bloque' ? 'bloque' : '')+'"><td>'+fmtDate(factDateLivraison(b))+'</td><td><button type="button" class="liv-auj fact-voir" data-numero="'+escapeHtml(b.numero)+'">'+escapeHtml(b.numero)+'</button></td><td>'+escapeHtml(b.contremarque||'—')+'</td>'+
-          '<td>'+(r.statut === 'bloque' ? '⛔ '+escapeHtml(r.raison) : escapeHtml(r.libelle))+'</td><td style="text-align:right;">'+(r.statut === 'ok' ? factEur(r.totalHt) : (r.statut === 'zero' ? '0,00 €' : '—'))+'</td></tr>';
-      }).join('')+'</tbody></table>'+
-      (g.code && !g.bloques.length ? '<div class="btn-row" style="margin-top:6px;"><button type="button" class="btn ghost" data-fact-export="'+escapeHtml(g.code)+'" style="width:100%;">⬇ Export CSV de ce client</button>'+
-        (g.prepare ? '' : '<button type="button" class="btn accent" data-fact-preparer="'+escapeHtml(g.code)+'" style="width:100%;">Marquer préparé pour facturation</button>')+'</div>' : '')+
-      '</details>';
-  }).join('');
-  if(clientsOk.length > 1) h += '<div class="btn-row"><button type="button" class="btn ghost" data-fact-export="*" style="width:100%;">⬇ Export CSV de tous les clients facturables</button></div>';
-  h += '<p class="hint" style="margin-top:10px;">Un client reste non facturable tant qu\'un de ses BL est bloqué. « Marquer préparé » note sur chaque BL du client qu\'il est prêt pour la facture du mois (la facture elle-même se fait dans ton logiciel de facturation, à partir de l\'export).</p>';
+  h += '<h3 class="fact-h3">💶 À facturer — ST 50 ('+dus.length+')</h3>';
+  h += dus.length ? '<table class="fact-tab"><thead><tr><th style="width:28px;"><input type="checkbox" id="factToutCocher"'+(choisis.length && choisis.length === calc.length - bloques.length ? ' checked' : '')+'></th><th>Livré le</th><th>BL</th><th>Contremarque</th><th>Facturation</th><th style="text-align:right;">€ HT</th></tr></thead><tbody>'+
+    calc.map(function(x){
+      var b = x.b, r = x.r, bq = r.statut === 'bloque', d = factDateLivraison(b), avant = d < P.du;
+      return '<tr class="'+(bq ? 'bloque' : '')+'"><td><input type="checkbox" class="fact-sel" data-numero="'+escapeHtml(b.numero)+'"'+(bq ? ' disabled' : (factPrep.sel[b.numero] !== false ? ' checked' : ''))+'></td><td>'+fmtDate(d)+(avant ? ' <small style="color:#b45309;">période antérieure</small>' : '')+'</td>'+
+        '<td><button type="button" class="liv-auj fact-voir" data-numero="'+escapeHtml(b.numero)+'">'+escapeHtml(b.numero)+'</button></td><td>'+escapeHtml(b.contremarque || '—')+'</td>'+
+        '<td>'+(bq ? '⛔ '+escapeHtml(r.raison) : escapeHtml(r.libelle))+'</td><td style="text-align:right;">'+(r.statut === 'ok' ? factEur(r.totalHt) : (r.statut === 'zero' ? '0,00 €' : '—'))+'</td></tr>';
+    }).join('')+'</tbody></table>'+
+    (code ? '<div class="btn-row" style="margin-top:8px;"><button type="button" class="btn accent" id="factFacturer" style="width:100%;"'+(choisis.length ? '' : ' disabled')+'>🧾 Facturer la sélection : '+choisis.length+' BL · '+factEur(totSel)+' HT</button></div>'+
+      '<p class="hint">Passe les BL cochés au statut 60 (facturé), puis télécharge le relevé PDF du client et le fichier d\'import pour EBP Gestion Commerciale.</p>' : '')
+    : '<div class="empty">Aucun BL à facturer sur cette période.</div>';
+  // ST 40
+  var l40 = g.l40.slice().sort(function(a, b){ return factDateLivraison(a).localeCompare(factDateLivraison(b)); });
+  if(l40.length){
+    var n40s = l40.filter(function(b){ return factPrep.sel40[b.numero]; }).length;
+    h += '<h3 class="fact-h3">🕓 Livrés, pas encore à facturer — ST 40 ('+l40.length+')</h3><p class="hint" style="margin:0 0 6px;">Un BL livré passe seul à facturer quand le retour de sa tournée est validé. Ceux-ci ont été livrés autrement (à la main, avant cette règle…) : passe-les à facturer si tout est bon.</p>'+
+      '<table class="fact-tab"><thead><tr><th style="width:28px;"></th><th>Livré le</th><th>BL</th><th>Contremarque</th><th>Origine</th></tr></thead><tbody>'+
+      l40.map(function(b){ var lv = b.livraison || {}; return '<tr><td><input type="checkbox" class="fact-sel40" data-numero="'+escapeHtml(b.numero)+'"'+(factPrep.sel40[b.numero] ? ' checked' : '')+'></td><td>'+fmtDate(factDateLivraison(b))+'</td><td><button type="button" class="liv-auj fact-voir" data-numero="'+escapeHtml(b.numero)+'">'+escapeHtml(b.numero)+'</button></td><td>'+escapeHtml(b.contremarque || '—')+'</td><td>'+escapeHtml(lv.source === 'livreur' ? 'chauffeur, retour non validé' : (lv.par ? 'marqué livré par '+lv.par : 'livré'))+'</td></tr>'; }).join('')+
+      '</tbody></table><div class="btn-row" style="margin-top:6px;"><button type="button" class="btn ghost" id="factPasser50" style="width:100%;"'+(n40s ? '' : ' disabled')+'>Passer à facturer (ST 50) : '+n40s+' BL</button></div>';
+  }
+  // ST 60 de la période, par lot
+  var lots = {};
+  state.bons.forEach(function(b){ var f = b.facturation || {}; if(f.statut !== 'facturee' || factCleClient(b) !== code) return; var d = factDateLivraison(b); if((f.periode && f.periode.du === P.du) || (d >= P.du && d <= P.au)){ (lots[f.lot || '—'] = lots[f.lot || '—'] || []).push(b); } });
+  var cles = Object.keys(lots).sort();
+  if(cles.length){
+    h += '<h3 class="fact-h3">✅ Facturés — ST 60</h3>'+cles.map(function(k){
+      var bs = lots[k], t = bs.reduce(function(s, b){ return s + (+((b.facturation || {}).totalHt) || 0); }, 0), f0 = bs[0].facturation || {};
+      return '<div class="fact-bloc"><div class="hd"><span><b>Lot '+escapeHtml(k)+'</b> · '+bs.length+' BL · '+factEur(t)+' HT · le '+escapeHtml(fmtDate(String(f0.factureeLe || '').slice(0, 10)))+(f0.facturePar ? ' par '+escapeHtml(f0.facturePar) : '')+'</span>'+
+        '<span style="display:flex;gap:6px;"><button type="button" class="btn ghost" data-fact-lot-pdf="'+escapeHtml(k)+'" style="width:auto;padding:5px 10px;">📄 Relevé PDF</button><button type="button" class="btn ghost" data-fact-lot-ebp="'+escapeHtml(k)+'" style="width:auto;padding:5px 10px;">⬇ Export EBP</button></span></div></div>';
+    }).join('');
+  }
   el.innerHTML = h;
+}
+async function factPasserAFacturer(){
+  var nums = Object.keys(factPrep.sel40).filter(function(n){ return factPrep.sel40[n]; });
+  var bls = nums.map(function(n){ return state.bons.find(function(x){ return x.numero === n; }); }).filter(function(b){ return b && factStatutBL(b) === 40; });
+  if(!bls.length) return;
+  if(!confirm('Passer '+bls.length+' BL au statut 50 (à facturer) ?')) return;
+  var le = new Date().toISOString(), par = currentIdentity() || '';
+  for(var i = 0; i < bls.length; i++) await saveBonPatch(bls[i].numero, { facturation: factMarqueAFacturer(bls[i], le, par, 'manuel') });
+  factPrep.sel40 = {}; banner(bls.length+' BL passés à facturer'); renderFacturationTab();
+}
+async function factFacturerSelection(){
+  var code = factPrep.client; if(!code || code === '__sans') return;
+  var type = factPeriodicite(code), P = factPeriode(type, factPrep.ref);
+  var bls = state.bons.filter(function(b){ return factCleClient(b) === code && factStatutBL(b) === 50 && factDateLivraison(b) <= P.au && factPrep.sel[b.numero] !== false; });
+  var calc = bls.map(function(b){ return { b: b, r: factCalcul(b) }; }).filter(function(x){ return x.r.statut !== 'bloque'; });
+  if(!calc.length){ banner('Aucun BL facturable sélectionné'); return; }
+  var tot = calc.reduce(function(s, x){ return s + (x.r.statut === 'ok' ? x.r.totalHt : 0); }, 0), c = factClientDuBL(calc[0].b);
+  if(!confirm('Facturer '+calc.length+' BL de '+((c && c.nom) || code)+' pour '+factEur(tot)+' HT ?\nPériode : '+P.libelle+'\n\nLes BL passent au statut 60 (facturé) et ne seront plus modifiables. Le relevé PDF et le fichier EBP vont se télécharger.')) return;
+  var now = new Date(), le = now.toISOString(), par = currentIdentity() || '';
+  var lot = 'F'+factIsoJ(now).replace(/-/g, '')+String(now.getHours()).padStart(2, '0')+String(now.getMinutes()).padStart(2, '0')+'-'+code;
+  var btn = document.getElementById('factFacturer'); if(btn){ btn.disabled = true; btn.textContent = 'Facturation…'; }
+  var faits = 0;
+  for(var i = 0; i < calc.length; i++){
+    var b = calc[i].b, r = calc[i].r, f = Object.assign({}, b.facturation || {});
+    if(!f.clientCode) f.clientCode = code;
+    f.statut = 'facturee'; f.factureeLe = le; f.facturePar = par; f.lot = lot; f.periode = { type: type, du: P.du, au: P.au, libelle: P.libelle };
+    f.etat = r.statut; f.totalHt = r.statut === 'ok' ? r.totalHt : 0;
+    f.detail = r.statut === 'ok' ? { source: r.source, base: r.base, stockage: r.stockage || 0, stockageEnService: !!r.stockageEnService, stockageSemaines: r.stockageDetail ? r.stockageDetail.semaines : 0, supplements: (f.supplements || []).map(function(s){ return { code: s.code || '', libelle: s.libelle, montantHt: +s.montantHt || 0 }; }) } : { valeur0: r.libelle };
+    try{ await saveBonPatch(b.numero, { facturation: f }); faits++; }catch(e){ console.error('facturation', b.numero, e); }
+  }
+  factPrep.sel = {};
+  banner(faits+' BL facturés (lot '+lot+')');
+  renderFacturationTab();
+  setTimeout(function(){ factLotPdf(lot); factLotEbp(lot); }, 300);
+}
+function factLotBLs(lot){ return state.bons.filter(function(b){ return (b.facturation || {}).lot === lot; }).sort(function(a, b){ return factDateLivraison(a).localeCompare(factDateLivraison(b)) || String(a.numero).localeCompare(String(b.numero)); }); }
+function factTelecharger(nom, blob){
+  var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nom; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 3000);
+}
+function factLotPdf(lot){
+  var bls = factLotBLs(lot); if(!bls.length || !window.jspdf){ banner('Relevé PDF impossible'); return; }
+  var jsPDF = window.jspdf.jsPDF, doc = new jsPDF({ unit: 'mm', format: 'a4' }), f0 = bls[0].facturation || {}, c = factClientDuBL(bls[0]) || {}, dep = adresseDepotBL() || {};
+  var y = 16, X = [12, 30, 50, 90], R = [146, 164, 181, 198];
+  var e2 = function(n){ return (Math.round((+n || 0) * 100) / 100).toFixed(2).replace('.', ',')+' €'; };
+  var entete = function(){
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.text('Relevé de facturation', 12, y); doc.setFontSize(9); doc.setFont('helvetica', 'normal');
+    doc.text([dep.nom || 'STLS', [dep.adresse1, [dep.cp, dep.ville].filter(Boolean).join(' ')].filter(Boolean).join(' · ')].filter(Boolean), 198, y - 4, { align: 'right' });
+    y += 8; doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.text(String(c.nom || f0.clientNom || f0.clientCode || ''), 12, y);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9); y += 5;
+    doc.text('Code client : '+(c.code || f0.clientCode || '')+'   ·   Période : '+((f0.periode && f0.periode.libelle) || '')+'   ·   Lot : '+lot+'   ·   Facturé le '+fmtDate(String(f0.factureeLe || '').slice(0, 10)), 12, y);
+    y += 8; doc.setFont('helvetica', 'bold');
+    ['Livré le', 'BL', 'Contremarque', 'Prestation', 'Base HT', 'Stockage', 'Suppl.', 'Total HT'].forEach(function(t, i){ if(i < 4) doc.text(t, X[i], y); else doc.text(t, R[i - 4], y, { align: 'right' }); });
+    y += 2; doc.setLineWidth(0.4); doc.line(12, y, 198, y); y += 5; doc.setFont('helvetica', 'normal');
+  };
+  entete();
+  var tB = 0, tS = 0, tX = 0, tT = 0;
+  bls.forEach(function(b){
+    var f = b.facturation || {}, d = f.detail || {}, supp = (d.supplements || []).reduce(function(s, x){ return s + (+x.montantHt || 0); }, 0);
+    var presta = d.valeur0 ? d.valeur0 : (d.source || ''), lignes = doc.splitTextToSize(presta, 42), cm = doc.splitTextToSize(String(b.contremarque || '—'), 38);
+    var hL = Math.max(lignes.length, cm.length) * 4 + 2;
+    if(y + hL > 280){ doc.addPage(); y = 16; entete(); }
+    doc.text(fmtDate(factDateLivraison(b)), X[0], y); doc.text(String(b.numero), X[1], y); doc.text(cm, X[2], y); doc.text(lignes, X[3], y);
+    if(!d.valeur0){
+      doc.text(e2(d.base), R[0], y, { align: 'right' }); doc.text(d.stockageEnService ? 'en service' : (d.stockage ? e2(d.stockage) : '—'), R[1], y, { align: 'right' });
+      doc.text(supp ? e2(supp) : '—', R[2], y, { align: 'right' }); tB += +d.base || 0; tS += +d.stockage || 0; tX += supp;
+    }
+    doc.text(e2(f.totalHt), R[3], y, { align: 'right' }); tT += +f.totalHt || 0;
+    y += hL; doc.setDrawColor(220); doc.setLineWidth(0.1); doc.line(12, y - 3, 198, y - 3); doc.setDrawColor(0);
+  });
+  if(y > 262){ doc.addPage(); y = 20; }
+  y += 3; doc.setLineWidth(0.4); doc.line(120, y, 198, y); y += 6; doc.setFont('helvetica', 'bold');
+  doc.text('Total HT', 150, y, { align: 'right' }); doc.text(e2(tT), 198, y, { align: 'right' }); doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); y += 5;
+  doc.text('dont base '+e2(tB)+' · stockage '+e2(tS)+' · suppléments '+e2(tX)+' · '+bls.length+' BL', 198, y, { align: 'right' });
+  y += 8; doc.text('Relevé des bons de livraison facturés, à joindre à la facture. Montants hors taxes.', 12, y);
+  factTelecharger('releve-'+lot+'.pdf', doc.output('blob'));
+}
+// fichier pour l'import paramétrable d'EBP Gestion Commerciale : une ligne par élément facturé (prestation, stockage, supplément)
+function factLotEbp(lot){
+  var bls = factLotBLs(lot); if(!bls.length) return;
+  var n = function(v){ return (Math.round((+v || 0) * 100) / 100).toFixed(2).replace('.', ','); };
+  var L = [['Type pièce', 'Date pièce', 'Code client', 'Nom client', 'Référence', 'N° BL', 'Date livraison', 'Contremarque', 'Code article', 'Désignation', 'Quantité', 'Prix unitaire HT', 'Montant HT', 'Taux TVA']];
+  bls.forEach(function(b){
+    var f = b.facturation || {}, d = f.detail || {}, c = factClientDuBL(b) || {}, dt = String(f.factureeLe || '').slice(0, 10).split('-').reverse().join('/'), dl = factDateLivraison(b).split('-').reverse().join('/');
+    var base = [ 'Facture', dt, c.code || f.clientCode || '', c.nom || f.clientNom || '', lot, b.numero, dl, b.contremarque || '' ];
+    if(d.valeur0) return;   // BL à valeur 0 (port payé, en service…) : sur le relevé, pas dans l'import
+    L.push(base.concat(['PRESTATION', 'BL '+b.numero+' – '+(b.contremarque || '')+' – '+(d.source || 'Prestation'), '1', n(d.base), n(d.base), '20']));
+    if(d.stockage > 0) L.push(base.concat(['STOCKAGE', 'Stockage BL '+b.numero+' ('+(d.stockageSemaines || '')+' sem.)', String(d.stockageSemaines || 1), n((d.stockage || 0) / (d.stockageSemaines || 1)), n(d.stockage), '20']));
+    (d.supplements || []).forEach(function(s){ if(+s.montantHt) L.push(base.concat(['SUPP'+(s.code ? '-'+s.code : ''), s.libelle+' – BL '+b.numero, '1', n(s.montantHt), n(s.montantHt), '20'])); });
+  });
+  var csv = '\ufeff'+L.map(function(l){ return l.map(function(x){ x = String(x == null ? '' : x); return /[;"\n]/.test(x) ? '"'+x.replace(/"/g, '""')+'"' : x; }).join(';'); }).join('\r\n');
+  factTelecharger('ebp-gescom-'+lot+'.csv', new Blob([csv], { type: 'text/csv;charset=utf-8' }));
 }
 function factLigneBloqueeHtml(b, r){
   var f = b.facturation || {}, champ = 'padding:7px 9px;border:1px solid var(--line-strong);border-radius:8px;font-size:13.5px;background:#fff;font-family:inherit;';
@@ -3879,38 +4045,11 @@ async function factCorriger(bloc){
   banner(r.statut === 'bloque' ? 'BL '+numero+' encore bloqué : '+r.raison : 'BL '+numero+' corrigé : intégré à la facturation');
   renderFacturationTab();
 }
-function factExportCsv(code){
-  var lignes = [['Client', 'Code client', 'Date de livraison', 'BL', 'Contremarque', 'Mode', 'Base', 'Montant base HT', 'Suppléments HT', 'Total HT', 'Détail']];
-  factBLsPeriode().forEach(function(b){
-    var c = factClientDuBL(b); if(!c || (code !== '*' && c.code !== code)) return;
-    var r = factCalcul(b), f = b.facturation || {}; if(r.statut === 'bloque') return;
-    var mode = (FACT_MODES.find(function(m){ return m[0] === (f.mode||'standard'); }) || [])[1] || '';
-    var supps = (f.supplements||[]).map(function(s){ return s.libelle+' '+factEur(s.montantHt); }).join(' + ');
-    lignes.push([c.nom || '', c.code, factDateLivraison(b), b.numero, b.contremarque || '', mode, r.source || '', r.statut === 'ok' ? r.base.toFixed(2).replace('.', ',') : '0,00',
-      r.statut === 'ok' ? r.supplements.toFixed(2).replace('.', ',') : '0,00', r.statut === 'ok' ? r.totalHt.toFixed(2).replace('.', ',') : '0,00', r.statut === 'zero' ? r.libelle : supps]);
-  });
-  var csv = '﻿'+lignes.map(function(l){ return l.map(function(x){ x = String(x == null ? '' : x); return /[;"\n]/.test(x) ? '"'+x.replace(/"/g, '""')+'"' : x; }).join(';'); }).join('\r\n');
-  var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  a.download = 'facturation-'+factPrep.mois+(code === '*' ? '' : '-'+code)+'.csv'; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 2000);
-}
-async function factMarquerPrepare(code){
-  var bls = factBLsPeriode().filter(function(b){ return factCleClient(b) === code; });
-  if(bls.some(function(b){ return factCalcul(b).statut === 'bloque'; })){ banner('Ce client a encore des BL bloqués'); return; }
-  if(!confirm('Marquer les '+bls.length+' BL de ce client comme préparés pour la facturation de '+factPrep.mois+' ?')) return;
-  var le = new Date().toISOString(), par = currentIdentity() || '';
-  for(var i = 0; i < bls.length; i++){
-    var f = JSON.parse(JSON.stringify(bls[i].facturation || {})), r = factCalcul(bls[i]);
-    f.preparation = { mois: factPrep.mois, le: le, par: par }; f.etat = r.statut; f.totalHt = r.statut === 'ok' ? r.totalHt : 0;
-    if(!f.clientCode) f.clientCode = code;
-    await saveBonPatch(bls[i].numero, { facturation: f });
-  }
-  banner(bls.length+' BL préparés pour la facturation');
-  renderFacturationTab();
-}
 document.addEventListener('change', function(ev){
-  if(ev.target.id === 'factMois' && ev.target.value){ factPrep.mois = ev.target.value; renderFacturationTab(); return; }
-  if(ev.target.id === 'factClient'){ factPrep.client = ev.target.value; renderFacturationTab(); return; }
+  if(ev.target.id === 'factClient'){ factPrep.client = ev.target.value; factPrep.ref = todayIso(); factPrep.sel = {}; factPrep.sel40 = {}; renderFacturationTab(); return; }
+  if(ev.target.id === 'factToutCocher'){ var on = ev.target.checked; Array.prototype.forEach.call(document.querySelectorAll('#factPrepCorps .fact-sel:not([disabled])'), function(i){ factPrep.sel[i.getAttribute('data-numero')] = on; }); renderFacturationTab(); return; }
+  if(ev.target.classList && ev.target.classList.contains('fact-sel')){ factPrep.sel[ev.target.getAttribute('data-numero')] = ev.target.checked; renderFacturationTab(); return; }
+  if(ev.target.classList && ev.target.classList.contains('fact-sel40')){ factPrep.sel40[ev.target.getAttribute('data-numero')] = ev.target.checked; renderFacturationTab(); return; }
   if(ev.target.getAttribute && ev.target.getAttribute('data-fc') === 'mode'){
     var bloc = ev.target.closest('.fact-bloc'), b = state.bons.find(function(x){ return x.numero === bloc.getAttribute('data-numero'); });
     var inp = bloc.querySelector('[data-fc="valeur"]'), tmp = document.createElement('div');
@@ -3922,10 +4061,13 @@ document.addEventListener('click', function(ev){
   if(!ev.target.closest) return;
   var c = ev.target.closest('[data-fc-enreg]'); if(c){ factCorriger(c.closest('.fact-bloc')); return; }
   var v = ev.target.closest('#tab-facturation .fact-voir'); if(v){ openBonFiche(v.getAttribute('data-numero')); return; }
-  var x = ev.target.closest('[data-fact-export]'); if(x){ factExportCsv(x.getAttribute('data-fact-export')); return; }
-  var p = ev.target.closest('[data-fact-preparer]'); if(p){ factMarquerPrepare(p.getAttribute('data-fact-preparer')); return; }
-  var m = ev.target.closest('[data-factmois]');
-  if(m){ var d = new Date(factPrep.mois+'-15T12:00:00'); d.setMonth(d.getMonth() + parseInt(m.getAttribute('data-factmois'), 10)); factPrep.mois = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); renderFacturationTab(); }
+  var lc = ev.target.closest('.fact-ligne-client'); if(lc){ factPrep.client = lc.getAttribute('data-fact-client'); factPrep.ref = todayIso(); factPrep.sel = {}; factPrep.sel40 = {}; renderFacturationTab(); return; }
+  if(ev.target.closest('#factFacturer')){ factFacturerSelection(); return; }
+  if(ev.target.closest('#factPasser50')){ factPasserAFacturer(); return; }
+  var lp = ev.target.closest('[data-fact-lot-pdf]'); if(lp){ factLotPdf(lp.getAttribute('data-fact-lot-pdf')); return; }
+  var le = ev.target.closest('[data-fact-lot-ebp]'); if(le){ factLotEbp(le.getAttribute('data-fact-lot-ebp')); return; }
+  var m = ev.target.closest('[data-factper]');
+  if(m && factPrep.client){ var cd = factPrep.client === '__sans' ? '' : factPrep.client; factPrep.ref = factDecalerPeriode(cd ? factPeriodicite(cd) : 'mensuel', factPrep.ref, parseInt(m.getAttribute('data-factper'), 10)); factPrep.sel = {}; renderFacturationTab(); }
 });
 
 
