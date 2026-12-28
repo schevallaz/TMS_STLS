@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Gestion dépôt STLS</title>
-<meta name="app-version" content="2026.0226">
+<meta name="app-version" content="2026.0227">
 <script>
 // Ancienne étiquette (QR = lien « ?r=R000123 ») scannée avec l'appareil photo : rien de l'application n'est affiché,
 // on passe la main à STLS LOG, qui exige un compte du réseau pour lire l'étiquette.
@@ -15987,7 +15987,17 @@ Array.prototype.forEach.call(document.querySelectorAll('.submodule-tile'), funct
 });
 Array.prototype.forEach.call(document.querySelectorAll('.submodule-back'), function(btn){
   btn.addEventListener('click', function(){
-    showSubmoduleGrid(btn.getAttribute('data-prefix'));
+    var prefix = btn.getAttribute('data-prefix');
+    // écran ouvert depuis une tuile de la navigation : le retour remonte à la tuile parente (pas à l'ancienne grille du module)
+    if(typeof nav !== 'undefined' && nav.donnees && nav.chemin && nav.chemin.length && typeof navTrouver === 'function'){
+      var f = navTrouver(nav.chemin), r = f ? (f.tuile.route_or_component || {}) : {};
+      if(r.type === 'ecran' && (r.prefix || r.tab) === prefix){
+        showSubmoduleGrid(prefix);
+        navAdaptateurIndex.accueil(nav.chemin.slice(0, -1));
+        return;
+      }
+    }
+    showSubmoduleGrid(prefix);
   });
 });
 
@@ -17737,7 +17747,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0226';
+var APP_VERSION = '2026.0227';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){
