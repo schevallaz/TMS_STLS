@@ -14992,7 +14992,8 @@ function renderToRangeList(){
         '<button class="btn ghost" data-act="journal">📜 Journal</button>'+
         (state.isAdmin ? '<button class="btn ghost" data-act="supprAdmin" style="color:#c0392b;">🗑 Supprimer</button>' : '')+
         '<button class="btn accent" data-act="load">Ranger cette commande</button>'+
-        '<button class="btn ghost" data-act="modifQte">✏️ Modifier</button>'+
+        '<button class="btn ghost" data-act="editFull">✏️ Modifier</button>'+
+        '<button class="btn ghost" data-act="modifQte">🔢 Quantités</button>'+
         '<button class="btn ghost" data-act="unreceive">Remettre en attente</button>'+
         '<button class="btn ghost" data-act="photos">📷 Photos réception</button>'+
         '<button class="btn ghost" data-act="pdfdocs">📄 Charger un PDF</button>'+
@@ -15086,6 +15087,15 @@ function renderToRangeList(){
   // ✏️ Modifier : nombre de colis, de palettes et de colis vrac d'une commande à ranger.
   // Les étiquettes (P1, P2… / V1, V2…) se recalculent ; un emplacement déjà donné à une étiquette supprimée est retiré
   // (le journal l'enregistre automatiquement comme « remise à ranger » et la modification des quantités comme « modifiée »).
+  // « Modifier » : toute la commande dans le formulaire, comme dans « Commandes en attente » (réception, emplacements et réservations conservés)
+  Array.prototype.forEach.call(el.querySelectorAll('[data-act="editFull"]'), function(btn){
+    var item = btn.closest('.hist-item'), id = item.getAttribute('data-id');
+    btn.addEventListener('click', async function(){
+      var rec = await getReceptionRecord(id);
+      if(!rec){ banner('Introuvable'); return; }
+      enterEditMode(rec);
+    });
+  });
   Array.prototype.forEach.call(el.querySelectorAll('[data-act="modifQte"]'), function(btn){
     var item = btn.closest('.hist-item'), id = item.getAttribute('data-id'), labelNumber = item.getAttribute('data-labelnumber');
     btn.addEventListener('click', async function(){
@@ -17810,7 +17820,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0229';
+var APP_VERSION = '2026.0230';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){
