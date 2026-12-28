@@ -2161,6 +2161,12 @@ function playBeep(){
   }catch(e){ console.error('beep error', e); }
 }
 
+// 3 bips rapprochés (+ vibration) : la commande scannée est entièrement rangée
+function playBeepCommandeComplete(){
+  [0, 420, 840].forEach(function(t){ setTimeout(playBeep, t); });
+  try{ if(navigator.vibrate) navigator.vibrate([250, 170, 250, 170, 250]); }catch(e){}
+}
+
 function nextCode(list, prefix, field){
   var max = 0;
   list.forEach(function(item){
@@ -15286,12 +15292,22 @@ document.getElementById('btnRangerSave').addEventListener('click', async functio
   renderHistory();
   renderToRangeList();
 
-  banner('Emplacement '+code+' enregistré');
-
   rangerActiveItemId = null;
   document.getElementById('rangerEmpRow').style.display = 'none';
   document.getElementById('rangerActiveItemLabel').textContent = '';
   renderRangerItems();
+  // toutes les étiquettes de la commande ont un emplacement : le scanner s'arrête et émet 3 bips
+  var empsFin = rec.data.emplacements || {}, labelsFin = computeLabels(rec.data);
+  if(labelsFin.length && labelsFin.every(function(m){ return !!empsFin[m.itemId]; })){
+    var lnFin = rec.data.labelNumber || '';
+    rangerCameraCoupee = true; stopRangerScan(); playBeepCommandeComplete();
+    banner('✅ Commande '+lnFin+' complète : '+labelsFin.length+' étiquette'+(labelsFin.length > 1 ? 's' : '')+' rangée'+(labelsFin.length > 1 ? 's' : ''));
+    var hintFin = document.getElementById('rangerStepHint');
+    if(hintFin) hintFin.innerHTML = '<span style="color:var(--accent);">✅ Commande '+escapeHtml(lnFin)+' complète — '+labelsFin.length+' étiquette'+(labelsFin.length > 1 ? 's rangées' : ' rangée')+'.</span> <span style="font-weight:400;font-size:14px;">Appuie sur le bouton caméra pour ranger la commande suivante.</span>';
+    try{ document.getElementById('btnRangerScanStart').scrollIntoView({ behavior:'smooth', block:'center' }); }catch(e){}
+    return;
+  }
+  banner('Emplacement '+code+' enregistré');
   rangerCentrerCamera();   // prêt pour la palette suivante, caméra au centre
 });
 
@@ -17820,7 +17836,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0230';
+var APP_VERSION = '2026.0231';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){
