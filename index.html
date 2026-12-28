@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Gestion dépôt STLS</title>
-<meta name="app-version" content="2026.0224">
+<meta name="app-version" content="2026.0225">
 <script>
 // Ancienne étiquette (QR = lien « ?r=R000123 ») scannée avec l'appareil photo : rien de l'application n'est affiché,
 // on passe la main à STLS LOG, qui exige un compte du réseau pour lire l'étiquette.
@@ -13441,6 +13441,46 @@ function planOuvrirFicheClient(cmId){
   if(planCarte.map) planCarte.map.closePopup();
   switchTab('contremarques'); startEditContremarque(idx);
 }
+// ── points superposés : plusieurs clients au même endroit → un point « ×n » qui s'éclate en étoile au clic ──
+// marqueurs : marqueurs Leaflet déjà ajoutés à cible (carte ou calque) ; options.eclatLib (texte court) sert à l'étiquette du point groupé
+function carteEclater(map, marqueurs, cible){
+  if(!window.L || !map || !marqueurs || !marqueurs.length) return;
+  cible = cible || map;
+  var grp = {};
+  marqueurs.forEach(function(m){ if(!m || !m.getLatLng) return; var ll = m.getLatLng(), k = ll.lat.toFixed(4)+','+ll.lng.toFixed(4); (grp[k] = grp[k] || []).push(m); });
+  var ouverts = [];
+  function fermer(){
+    ouverts.forEach(function(o){ o.ms.forEach(function(m){ cible.removeLayer(m); m.setLatLng(o.ll); }); o.jambes.forEach(function(j){ cible.removeLayer(j); }); o.jambes = []; o.ouvert = false; cible.addLayer(o.centre); });
+    ouverts = [];
+  }
+  Object.keys(grp).forEach(function(k){
+    var ms = grp[k]; if(ms.length < 2) return;
+    var ll = ms[0].getLatLng(), libs = ms.map(function(m){ return m.options && m.options.eclatLib; }), tous = libs.every(function(x){ return x != null && x !== ''; });
+    var txt = tous && ms.length <= 3 ? libs.join('·') : '×'+ms.length, larg = Math.max(30, 10 + txt.length * 7);
+    var centre = L.marker(ll, { zIndexOffset: 500, title: ms.length+' clients à cette adresse : clique pour les voir', icon: L.divIcon({ className: '', iconSize: [larg, 30], iconAnchor: [larg / 2, 15],
+      html: '<div style="height:30px;min-width:30px;padding:0 6px;box-sizing:border-box;border-radius:15px;background:#212529;color:#fff;font:700 12px sans-serif;display:flex;align-items:center;justify-content:center;gap:2px;border:3px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);cursor:pointer;">'+txt+'</div>' }) });
+    var o = { ll: ll, ms: ms, centre: centre, jambes: [], ouvert: false };
+    ms.forEach(function(m){ cible.removeLayer(m); });
+    cible.addLayer(centre);
+    centre.on('click', function(ev){
+      if(ev && ev.originalEvent) L.DomEvent.stopPropagation(ev.originalEvent);
+      fermer();
+      var p = map.latLngToLayerPoint(ll), n = ms.length, r = Math.max(34, n * 11);
+      ms.forEach(function(m, i){
+        var a = 2 * Math.PI * i / n - Math.PI / 2, q = map.layerPointToLatLng(L.point(p.x + r * Math.cos(a), p.y + r * Math.sin(a)));
+        var j = L.polyline([ll, q], { color: '#212529', weight: 1.5, opacity: .7, interactive: false });
+        o.jambes.push(j); cible.addLayer(j);
+        m.setLatLng(q); cible.addLayer(m);
+      });
+      cible.removeLayer(centre);
+      var pt = L.circleMarker(ll, { radius: 4, color: '#212529', weight: 1, fillColor: '#212529', fillOpacity: 1, interactive: false });
+      o.jambes.push(pt); cible.addLayer(pt);
+      o.ouvert = true; ouverts.push(o);
+    });
+  });
+  if(!map._eclatEcoute){ map._eclatEcoute = {}; map.on('click zoomstart', function(){ Object.keys(map._eclatEcoute).forEach(function(k){ map._eclatEcoute[k](); }); }); }
+  map._eclatEcoute[L.stamp(cible)] = fermer;   // un seul jeu actif par carte / calque (le dernier dessiné)
+}
 function planCarteDessiner(){
   if(!planCarte.map || planCarte.masquee) return;
   var L = window.L, cache = planGeoCache(), coches = planCarteStatutsCoches(), adresses = {}, sansAdresse = [], enAttente = 0, introuvables = [], nbPoints = 0;
@@ -13455,7 +13495,7 @@ function planCarteDessiner(){
     (ad.parSt[x.st.code] = ad.parSt[x.st.code] || []).push(x);
   });
   planCarte.couche.clearLayers();
-  var points = [];
+  var points = [], mks = [];
   Object.keys(adresses).forEach(function(k){
     var ad = adresses[k], sts = Object.keys(ad.parSt).sort(), cm = ad.a.cm;
     sts.forEach(function(st, i){
@@ -13468,10 +13508,11 @@ function planCarteDessiner(){
       m.on('click', function(){ if(planCarte.modeSel){ var mm = this; setTimeout(function(){ mm.closePopup(); }, 0); planSelBasculerPoint(its); } });
       m.bindTooltip(escapeHtml(((cm.nom||'')+' '+(cm.prenom||'')).trim())+' · '+n+' cde'+(n > 1 ? 's' : '')+' ST '+st+(planifie ? ' · 📅 planifiée' : ''), { direction:'top' });
       m.bindPopup(function(){ return planFicheClientHtml(cm, ad.a, ad.pos); }, { maxWidth:320 });
-      m.addTo(planCarte.couche); nbPoints++;
+      m.addTo(planCarte.couche); mks.push(m); nbPoints++;
     });
     points.push([ad.pos.lat, ad.pos.lon]);
   });
+  carteEclater(planCarte.map, mks, planCarte.couche);   // clients différents au même endroit
   var sig = Object.keys(adresses).sort().join('|');
   if(sig!==planCarte.signature){
     planCarte.signature = sig;
@@ -17678,7 +17719,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0224';
+var APP_VERSION = '2026.0225';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){
