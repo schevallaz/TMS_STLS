@@ -7688,10 +7688,11 @@ async function archiverAutorisation(f, cm, e, collecte){
 
 // CDE en attente : même chemin que l'import en lot (numérotation, base clients/fournisseurs, index)
 async function creerCdeAttenteDepuisFiche(f, cm, fournisseur){
-  var client = f.enseigne || ((cm.nom||'')+' '+(cm.prenom||'')).trim() || 'Client à préciser';
-  await ensureBaseEntry('client', client);
+  // client = donneur d'ordre : celui du lien (code), sinon son nom ou l'enseigne de la fiche — jamais le nom de la contremarque
+  // (avant, une fiche sans enseigne créait un « client » au nom de la contremarque)
+  var clientMatch = clientDepotDeFiche(f), client = clientMatch ? clientMatch.nom : (f.clientNom || f.enseigne || 'Client à préciser');
+  if(!clientMatch){ await ensureBaseEntry('client', client); clientMatch = state.base.clients.find(function(c){ return String(c.nom||'').toLowerCase()===client.toLowerCase(); }) || null; }
   if(fournisseur) await ensureBaseEntry('fournisseur', fournisseur);
-  var clientMatch = state.base.clients.find(function(c){ return c.nom.toLowerCase()===client.toLowerCase(); });
   var labelNumber = await nextLabelNumber();
   var id = Date.now().toString(36)+Math.random().toString(36).slice(2,6);
   var d = { labelNumber:labelNumber, date:'', weekNumber:'', client:client, clientCode:clientMatch ? clientMatch.code : '', fournisseur:fournisseur||'', transporteur:'',
@@ -17903,7 +17904,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0232';
+var APP_VERSION = '2026.0233';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){

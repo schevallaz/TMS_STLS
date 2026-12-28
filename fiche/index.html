@@ -716,6 +716,19 @@ function autorisationsHtml(d){
   return '<div class="recap noprint"><h3>Mes autorisations d\'enlèvement</h3><p class="sous">Un document officiel par point d\'enlèvement, à présenter lors du retrait. STLS en conserve une copie.</p>'+
     d.enlevements.map(function(e, i){ return '<div style="margin:8px 0;"><div style="font-size:14px;"><strong>'+esc(e.fournisseur)+'</strong> — commande '+esc(e.numeroCommande)+'</div><button class="btn ghost btn-aut" data-i="'+i+'" style="margin-top:4px;">Télécharger l\'autorisation n° '+(i+1)+' (PDF)</button></div>'; }).join('')+'</div>';
 }
+// nom proposé pour le PDF (« Enregistrer en PDF » reprend le titre de la page) : unique par fiche, pour ne plus écraser la précédente
+// « Fiche Livraison - N° client - Contremarque - N° de fiche »
+function titrePdfFiche(numero, d){
+  var cm = d ? [d.nom, d.prenom].filter(Boolean).join(' ') : '';
+  var cli = (clientCode && clientCode !== CODE_LIEN_GENERAL) ? clientCode : '';
+  var t = ['Fiche Livraison', cli, cm, numero].filter(Boolean).join(' - ');
+  return t.replace(/[\\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+}
+function preparerImpression(numero, d){
+  var t = titrePdfFiche(numero, d);
+  document.title = t;
+  el('btnImprimer').addEventListener('click', function(){ document.title = t; window.print(); });
+}
 function afficherConfirmation(numero, d, tarif){
   var ln = function(l, v){ return v ? '<div class="ln"><b>'+esc(l)+'</b><span>'+esc(v)+'</span></div>' : ''; };
   var oui = function(list){ return list.filter(function(x){ return d[x[0]]; }).map(function(x){ return x[1].replace(' *',''); }).join(', '); };
@@ -738,7 +751,7 @@ function afficherConfirmation(numero, d, tarif){
     '<p>Votre fiche de livraison a bien été transmise à STLS'+(nomAgence?' — '+esc(nomAgence):'')+'. Nous vous recontacterons pour organiser la livraison.</p></div>'+recap+
     autorisationsHtml(d)+boutonDuplication(d)+
     '<button class="btn ghost noprint" id="btnImprimer" style="margin-top:14px;">Imprimer / enregistrer en PDF</button>');
-  el('btnImprimer').addEventListener('click', function(){ window.print(); });
+  preparerImpression(numero, d);
   if(el('btnDupliquer')) el('btnDupliquer').addEventListener('click', function(){ dupliquerFiche(d); });
   document.querySelectorAll('.btn-aut').forEach(function(b){ b.addEventListener('click', function(){ telechargerAutorisation(d, parseInt(b.getAttribute('data-i'), 10)); }); });
 }
@@ -1819,7 +1832,7 @@ function afficherConfirmationDepot(numero, d){
   aff('<div class="msg"><h1 style="font-size:24px;text-align:center;">✅ Fiche envoyée</h1><p class="sous">Numéro : <strong>'+esc(numero)+'</strong></p>'+
     '<p>Votre fiche a bien été transmise à STLS'+(nomAgence ? ' — '+esc(nomAgence) : '')+'. Nous vous recontacterons pour organiser la livraison.</p></div>'+recap+
     '<button class="btn ghost noprint" id="btnImprimer" style="margin-top:14px;">Imprimer / enregistrer en PDF</button>');
-  el('btnImprimer').addEventListener('click', function(){ window.print(); });
+  preparerImpression(numero, d);
 }
 
 demarrer();
