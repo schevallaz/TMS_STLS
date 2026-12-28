@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>Gestion dépôt STLS</title>
-<meta name="app-version" content="2026.0228">
+<meta name="app-version" content="2026.0229">
 <script>
 // Ancienne étiquette (QR = lien « ?r=R000123 ») scannée avec l'appareil photo : rien de l'application n'est affiché,
 // on passe la main à STLS LOG, qui exige un compte du réseau pour lire l'étiquette.
@@ -1073,6 +1073,17 @@
           <textarea id="cli-podEmails" rows="3" placeholder="sav@client.fr&#10;compta@client.fr" style="font-family:inherit;"></textarea>
           <div id="cli-podEmailsAide" class="hint" style="font-size:12px;margin-top:4px;"></div></div>
         <p class="hint" style="font-size:12px;margin:4px 0 0;">Envoyé par l'agent du NAS quelques minutes après la validation de la livraison dans STLS DRIVE (avec les signatures). Une livraison rouverte puis revalidée renvoie un POD corrigé.</p>
+      </div>
+      <h2 style="margin-top:16px;font-size:15px;">📅 Portail client (rendez-vous de ses contremarques)</h2>
+      <label style="display:flex;align-items:center;gap:8px;margin:8px 0 4px;font-weight:600;"><input type="checkbox" id="cli-portailActif" style="width:18px;height:18px;"> Donner à ce client un lien pour voir les RDV de ses contremarques</label>
+      <div id="cli-portailZone">
+        <div id="cli-portailLien" class="hint" style="font-size:12.5px;margin:6px 0;word-break:break-all;"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 8px;"><button type="button" class="btn ghost" id="cli-portailCopier" style="width:auto;padding:6px 12px;">📋 Copier le lien</button><button type="button" class="btn ghost" id="cli-portailRenouveler" style="width:auto;padding:6px 12px;">🔄 Renouveler le lien</button></div>
+        <label style="display:flex;align-items:center;gap:8px;margin:8px 0 4px;font-weight:400;"><input type="checkbox" id="cli-portailMail" style="width:18px;height:18px;"> Envoyer aussi un e-mail à chaque RDV pris ou modifié</label>
+        <div class="field" style="margin-top:6px;" id="cli-portailEmailsZone"><label for="cli-portailEmails">Adresses e-mail pour les RDV (une par ligne, ou séparées par des virgules)</label>
+          <textarea id="cli-portailEmails" rows="2" placeholder="planning@client.fr" style="font-family:inherit;"></textarea>
+          <div id="cli-portailEmailsAide" class="hint" style="font-size:12px;margin-top:4px;"></div></div>
+        <p class="hint" style="font-size:12px;margin:4px 0 0;">Lecture seule : n° de BL, contremarque, ville, date et plage du RDV, statut. Aucun prix. Mis à jour par l'agent du NAS toutes les 5 minutes, après l'enregistrement de la fiche. Pour une modification, le client appelle l'exploitation. Renouveler le lien coupe l'ancien.</p>
       </div>
       <h2 style="margin-top:16px;font-size:15px;">🧰 Prestations possibles</h2>
       <p class="hint" style="font-size:12.5px;margin:4px 0 8px;">Coche les prestations proposées à ce client : seules celles-ci seront proposées à la création de ses bons de livraison. Choisis aussi celle par défaut. Aucune case cochée = toutes les prestations sont proposées.</p>
@@ -5555,7 +5566,7 @@ document.getElementById('clientFicheSelect').addEventListener('change', function
     document.getElementById('cli-natureDefaut').value = '';
     document.getElementById('cli-benneRecyclage').checked = false;
     document.getElementById('cli-departTarif').value = '';
-    podClientRemplir(null); prestaClientRemplir(null); document.getElementById('cli-periodiciteFact').value = 'mensuel';
+    podClientRemplir(null); portailClientRemplir(null); prestaClientRemplir(null); document.getElementById('cli-periodiciteFact').value = 'mensuel';
     afficherReglagesTarifClient(null);
     return;
   }
@@ -5578,7 +5589,7 @@ document.getElementById('clientFicheSelect').addEventListener('change', function
   document.getElementById('cli-natureDefaut').value = c.natureDefaut||'';
   document.getElementById('cli-benneRecyclage').checked = !!c.benneRecyclage;
   document.getElementById('cli-departTarif').value = c.departTarif==='magasin' ? 'magasin' : '';
-  podClientRemplir(c); prestaClientRemplir(c); document.getElementById('cli-periodiciteFact').value = ['comptant','hebdomadaire','quinzaine','mensuel'].indexOf(c.periodiciteFacturation) >= 0 ? c.periodiciteFacturation : 'mensuel';
+  podClientRemplir(c); portailClientRemplir(c); prestaClientRemplir(c); document.getElementById('cli-periodiciteFact').value = ['comptant','hebdomadaire','quinzaine','mensuel'].indexOf(c.periodiciteFacturation) >= 0 ? c.periodiciteFacturation : 'mensuel';
   afficherReglagesTarifClient(c);
 });
 
@@ -5601,6 +5612,44 @@ function podClientRemplir(c){
   document.getElementById('cli-podEmails').value = (p.emails || []).join('\n');
   podClientMaj();
 }
+// ----- portail client (lien secret, lecture seule, fiche préparée par l'agent du NAS) -----
+var portailEdit = { jeton: '' };
+function portailJeton(){ var a = new Uint8Array(24); crypto.getRandomValues(a); return btoa(String.fromCharCode.apply(null, a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+function portailUrl(j){ var base = /^https:/.test(location.origin) && !/localhost|127\.0\.0\.1/.test(location.origin) ? location.origin : 'https://tms.stls.fr'; return base+'/portail/?c='+j; }
+function portailEmailsLire(){
+  var brut = String(document.getElementById('cli-portailEmails').value||'').split(/[\s,;]+/).map(function(x){ return x.trim(); }).filter(Boolean), ok = [], ko = [];
+  brut.forEach(function(x){ (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x) ? ok : ko).push(x); });
+  return { ok: ok.filter(function(x, i){ return ok.indexOf(x) === i; }), ko: ko };
+}
+function portailClientMaj(){
+  var on = document.getElementById('cli-portailActif').checked, mail = document.getElementById('cli-portailMail').checked;
+  if(on && !portailEdit.jeton) portailEdit.jeton = portailJeton();
+  if(on && mail && !document.getElementById('cli-portailEmails').value.trim()){ var pe = podEmailsLire().ok; if(pe.length) document.getElementById('cli-portailEmails').value = pe.join('\n'); }
+  document.getElementById('cli-portailZone').style.display = on ? '' : 'none';
+  document.getElementById('cli-portailEmailsZone').style.display = mail ? '' : 'none';
+  document.getElementById('cli-portailLien').innerHTML = on ? '🔗 <b>'+escapeHtml(portailUrl(portailEdit.jeton))+'</b>' : '';
+  var L = portailEmailsLire(), aide = document.getElementById('cli-portailEmailsAide');
+  aide.innerHTML = L.ok.length || L.ko.length ? (L.ok.length ? '✅ '+L.ok.length+' adresse(s) valide(s)' : '')+(L.ko.length ? ' <span style="color:var(--danger);">⚠ non valide : '+escapeHtml(L.ko.join(', '))+'</span>' : '') : '';
+}
+function portailClientRemplir(c){
+  var p = (c && c.portail) || {};
+  portailEdit.jeton = p.jeton || '';
+  document.getElementById('cli-portailActif').checked = !!p.actif;
+  document.getElementById('cli-portailMail').checked = !!p.mailRdv;
+  document.getElementById('cli-portailEmails').value = (p.emails || []).join('\n');
+  portailClientMaj();
+}
+document.getElementById('cli-portailActif').addEventListener('change', portailClientMaj);
+document.getElementById('cli-portailMail').addEventListener('change', portailClientMaj);
+document.getElementById('cli-portailEmails').addEventListener('input', portailClientMaj);
+document.getElementById('cli-portailRenouveler').addEventListener('click', function(){
+  if(!confirm('Renouveler le lien du portail ?\nL\'ancien lien ne marchera plus (après l\'enregistrement de la fiche) : il faudra envoyer le nouveau au client.')) return;
+  portailEdit.jeton = portailJeton(); portailClientMaj();
+});
+document.getElementById('cli-portailCopier').addEventListener('click', function(){
+  var u = portailUrl(portailEdit.jeton);
+  (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(function(){ banner('Lien copié : pense à enregistrer la fiche client avant de l\'envoyer'); }).catch(function(){ prompt('Copie ce lien :', u); });
+});
 // prestations possibles du client (liste cochée + prestation par défaut)
 function prestaClientRemplir(c){
   var el = document.getElementById('cli-prestaListe'); if(!el) return;
@@ -5662,6 +5711,9 @@ document.getElementById('btnSaveClientFiche').addEventListener('click', async fu
   var podL = podEmailsLire(), podOn = document.getElementById('cli-podActif').checked;
   if(podOn && !podL.ok.length){ msg.textContent = '⚠ Envoi du POD activé : saisis au moins une adresse e-mail valide'; msg.style.color='var(--danger)'; return; }
   if(podOn || podL.ok.length) c.podMail = { actif: podOn, type: document.getElementById('cli-podType').value || 'sans_photos_lien', emails: podL.ok }; else delete c.podMail;
+  var poOn = document.getElementById('cli-portailActif').checked, poMail = document.getElementById('cli-portailMail').checked, poL = portailEmailsLire();
+  if(poOn && poMail && !poL.ok.length){ msg.textContent = '⚠ E-mail des RDV activé : saisis au moins une adresse e-mail valide'; msg.style.color='var(--danger)'; return; }
+  if(poOn || portailEdit.jeton){ c.portail = { actif: poOn, jeton: portailEdit.jeton || portailJeton(), mailRdv: poOn && poMail, emails: poL.ok }; } else delete c.portail;
   var perF = document.getElementById('cli-periodiciteFact').value;
   if(perF && perF !== 'mensuel') c.periodiciteFacturation = perF; else delete c.periodiciteFacturation;
   var prL = prestaClientLire();
@@ -17758,7 +17810,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0228';
+var APP_VERSION = '2026.0229';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){

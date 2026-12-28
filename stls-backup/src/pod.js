@@ -229,6 +229,6 @@ function creerEnvoiPod(store, opts){
       }
     }finally{ enCours = false; }
   }
-  return { cycle, _pdf: pdfPod };
+  return { cycle, _pdf: pdfPod, _mailer: mailer };
 }
 module.exports = { creerEnvoiPod, pdfPod, emailsValides, TYPES };

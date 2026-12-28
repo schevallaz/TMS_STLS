@@ -119,3 +119,9 @@ Le rapport affiché après chaque restauration compte les documents par type et 
 npm install && npm test
 ```
 Les tests tournent sur une fausse base en mémoire. Ils couvrent la sauvegarde quotidienne, le BACKUP, le contrôle d'une archive corrompue, la purge, la restauration, le disque absent et les demandes du TMS.
+
+## Portail client des RDV (agent 1.1.0)
+
+Toutes les 5 minutes, pour chaque client dont la fiche (Gestion Dépôt › Clients › Fiche client détaillée › Portail client) a le portail activé, l'agent publie une fiche résumée `stls_portail/<jeton>` : n° de BL, contremarque, ville, destination, date et plage du RDV, statut. Jamais de prix ni le BL lui-même. Le client la consulte sur `https://tms.stls.fr/portail/?c=<jeton>`, en lecture seule. Un lien coupé ou renouvelé efface l'ancienne fiche.
+
+Option « e-mail à chaque RDV pris ou modifié » : un message groupé par client et par tour, avec la même boîte SMTP que les POD. À l'activation, les RDV déjà pris sont notés sans envoi. Suivi : `stls_portail_etat/`. Règles Firestore : v37.

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Rendez-vous de vos clients — STLS</title>
+<style>
+  body{ margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:#f4f5f8; color:#1d2433; }
+  .page{ max-width:980px; margin:0 auto; padding:18px 14px 40px; }
+  .entete{ background:#0f6b57; color:#fff; border-radius:14px; padding:16px 18px; margin-bottom:12px; }
+  .entete h1{ margin:0 0 4px; font-size:21px; }
+  .entete div{ opacity:.92; font-size:14px; }
+  .appel{ background:#fff7e6; border:1px solid #f1d39b; color:#7a4b00; border-radius:12px; padding:10px 14px; margin-bottom:12px; font-size:14px; }
+  .appel a{ color:#7a4b00; font-weight:700; }
+  .outils{ display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+  .outils input{ flex:1; min-width:200px; padding:10px 12px; border:1px solid #d0d5dd; border-radius:10px; font:inherit; font-size:15px; }
+  .seg{ display:flex; border:1px solid #d0d5dd; border-radius:10px; overflow:hidden; background:#fff; }
+  .seg button{ border:0; background:#fff; padding:9px 12px; font:inherit; font-size:14px; cursor:pointer; color:#344054; }
+  .seg button.on{ background:#0f6b57; color:#fff; font-weight:600; }
+  h2{ font-size:16px; margin:18px 0 8px; color:#344054; }
+  .jour{ font-size:14px; font-weight:700; color:#0f6b57; margin:14px 0 6px; }
+  .jour::first-letter{ text-transform:uppercase; }
+  .bl{ background:#fff; border:1px solid #e3e6ee; border-radius:12px; padding:10px 14px; margin-bottom:8px; display:flex; gap:12px; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; }
+  .bl .g{ min-width:0; flex:1; }
+  .bl .nom{ font-weight:700; font-size:15px; }
+  .bl .sous{ color:#667085; font-size:13px; margin-top:2px; }
+  .bl .d{ text-align:right; font-size:14px; }
+  .bl .d b{ display:block; font-size:15px; }
+  .pas{ display:inline-block; font-size:12px; font-weight:700; border-radius:999px; padding:2px 9px; margin-top:4px; }
+  .rdv{ background:#e7f5ef; color:#0f6b57; } .tournee{ background:#e8efff; color:#1d4ed8; } .a_planifier{ background:#fff1e6; color:#b45309; }
+  .livre{ background:#eef0f3; color:#475467; } .retour{ background:#fdecec; color:#b42318; }
+  .imp{ background:#fff1e6; color:#b45309; }
+  .msg{ text-align:center; padding:50px 10px; color:#667085; }
+  .vide{ color:#667085; font-size:14px; padding:6px 2px; }
+  .pied{ margin-top:22px; font-size:12px; color:#98a2b3; text-align:center; }
+</style>
+</head>
+<body>
+<div class="page" id="page"><div class="msg">Chargement…</div></div>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
+<script>
+// Portail client en lecture seule : le lien contient un identifiant secret ; seule la fiche de ce client est lisible,
+// jamais la liste des autres. La fiche est préparée par l'agent STLS (sans prix ni données internes), toutes les 5 minutes.
+(function(){
+  var esc = function(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); };
+  var jourLong = function(iso){ var d = new Date(String(iso).slice(0, 10)+'T12:00:00'); return isNaN(d.getTime()) ? '' : d.toLocaleDateString('fr-FR', { weekday:'long', day:'numeric', month:'long', year:'numeric' }); };
+  var jourCourt = function(iso){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso||'')); return m ? m[3]+'/'+m[2]+'/'+m[1] : ''; };
+  var P = document.getElementById('page'), jeton = new URLSearchParams(location.search).get('c') || '';
+  if(!/^[\w-]{24,}$/.test(jeton) || !window.firebase){ P.innerHTML = '<div class="msg">Lien incomplet ou invalide.</div>'; return; }
+  firebase.initializeApp({ apiKey: "AIzaSyDEOdOoZyWmKZyDDe6c83TBBiMQUF5z1Qk", authDomain: "gestion-depot-de9a4.firebaseapp.com", projectId: "gestion-depot-de9a4", storageBucket: "gestion-depot-de9a4.firebasestorage.app", messagingSenderId: "521206560933", appId: "1:521206560933:web:22bead871abbd50d19354c" });
+  var X = null, vue = 'avenir', q = '';
+  function ligne(b){
+    var sous = [b.destination, [b.cp, b.ville].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
+    var droite = b.etat === 'livre' ? '<b>'+esc(jourCourt(b.date))+'</b>'+esc(b.etatLibelle) : (b.date ? '<b>'+(b.plage ? esc(b.plage) : esc(jourCourt(b.date)))+'</b>'+(b.plage ? '' : '<span style="color:#667085;font-size:13px;">plage à venir</span>') : '<span style="color:#667085;">date à venir</span>');
+    return '<div class="bl"><div class="g"><div class="nom">'+esc(b.contremarque || '—')+'</div><div class="sous">BL '+esc(b.bl)+(sous ? ' · '+esc(sous) : '')+(b.colis ? ' · '+b.colis+' colis' : '')+'</div>'+
+      '<span class="pas '+esc(b.etat)+'">'+esc(b.etatLibelle)+'</span>'+(b.imperative ? ' <span class="pas imp">Date impérative '+esc(jourCourt(b.dateImperative))+'</span>' : '')+'</div><div class="d">'+droite+'</div></div>';
+  }
+  function rendre(){
+    var tous = (X.bls || []).filter(function(b){ return !q || [b.bl, b.contremarque, b.ville, b.cp].join(' ').toLowerCase().indexOf(q) >= 0; });
+    var avenir = tous.filter(function(b){ return b.etat !== 'livre' && b.date && b.etat !== 'a_planifier'; }), aPlan = tous.filter(function(b){ return b.etat === 'a_planifier' || (b.etat !== 'livre' && !b.date); }), livres = tous.filter(function(b){ return b.etat === 'livre'; });
+    var h = '';
+    if(vue === 'avenir'){
+      if(!avenir.length) h += '<div class="vide">Aucun rendez-vous à venir.</div>';
+      var j = '';
+      avenir.forEach(function(b){ var d = String(b.date).slice(0, 10); if(d !== j){ j = d; h += '<div class="jour">'+esc(jourLong(d))+'</div>'; } h += ligne(b); });
+    } else if(vue === 'aplanifier'){
+      h += aPlan.length ? '<p class="vide" style="margin-top:0;">Commandes reçues au dépôt dont le rendez-vous n\'est pas encore fixé.</p>'+aPlan.map(ligne).join('') : '<div class="vide">Rien en attente de rendez-vous.</div>';
+    } else {
+      h += livres.length ? livres.map(ligne).join('') : '<div class="vide">Aucune livraison sur les 30 derniers jours.</div>';
+    }
+    document.getElementById('corps').innerHTML = h;
+    var nb = { avenir: avenir.length, aplanifier: aPlan.length, livres: livres.length };
+    Array.prototype.forEach.call(document.querySelectorAll('.seg button'), function(bt){ var k = bt.getAttribute('data-v'); bt.classList.toggle('on', k === vue); bt.querySelector('span').textContent = nb[k]; });
+  }
+  firebase.firestore().collection('stls_portail').doc(jeton).get().then(function(d){
+    if(!d.exists){ P.innerHTML = '<div class="msg">Ce lien n\'existe pas ou n\'est plus actif. Contactez STLS.</div>'; return; }
+    X = d.data();
+    var tel = X.telephone ? '<a href="tel:'+esc(String(X.telephone).replace(/[^\d+]/g, ''))+'">'+esc(X.telephone)+'</a>' : '';
+    P.innerHTML = '<div class="entete"><h1>📅 Rendez-vous de vos clients</h1><div>'+esc(X.clientNom)+' · '+esc(X.agenceNom || 'STLS')+'</div><div>Mis à jour le '+esc(new Date(X.majLe).toLocaleString('fr-FR', { dateStyle:'short', timeStyle:'short' }))+'</div></div>'+
+      '<div class="appel">📞 Pour modifier un rendez-vous ou pour toute question, appelez l\'exploitation'+(tel ? ' au '+tel : '')+'.</div>'+
+      '<div class="outils"><input type="search" id="rech" placeholder="Rechercher : client, n° de BL, ville…"><div class="seg">'+
+      '<button type="button" data-v="avenir">À venir (<span>0</span>)</button><button type="button" data-v="aplanifier">À planifier (<span>0</span>)</button><button type="button" data-v="livres">Livrés, 30 jours (<span>0</span>)</button></div></div>'+
+      '<div id="corps"></div><div class="pied">Consultation seule. Les horaires sont des plages d\'arrivée prévues.</div>';
+    document.getElementById('rech').addEventListener('input', function(e){ q = e.target.value.trim().toLowerCase(); rendre(); });
+    Array.prototype.forEach.call(document.querySelectorAll('.seg button'), function(bt){ bt.addEventListener('click', function(){ vue = bt.getAttribute('data-v'); rendre(); }); });
+    rendre();
+  }).catch(function(){ P.innerHTML = '<div class="msg">Lecture impossible pour le moment. Réessayez plus tard.</div>'; });
+})();
+</script>
+</body>
+</html>

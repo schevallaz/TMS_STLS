@@ -8,7 +8,7 @@ function creer(){
     _docs: docs, _files: files,
     async getDoc(p){ return docs.has(p) ? clone(docs.get(p)) : null; },
     async listDocs(c){ return enfants(c).map(p => ({ id: p.split('/').pop(), path: p, data: clone(docs.get(p)) })); },
-    async listWhere(c, champ, op, val){ return (await this.listDocs(c)).filter(d => op === '>=' ? d.data[champ] >= val : op === '<=' ? d.data[champ] <= val : d.data[champ] === val); },
+    async listWhere(c, champ, op, val){ const g = o => champ.split('.').reduce((x, k) => x == null ? undefined : x[k], o); return (await this.listDocs(c)).filter(d => { const v = g(d.data); return op === '>=' ? v != null && v >= val : op === '<=' ? v != null && v <= val : op === 'not-in' ? v != null && val.indexOf(v) < 0 : op === 'in' ? val.indexOf(v) >= 0 : v === val; }); },
     async urlPublique(p){ return 'https://stockage.test/' + encodeURIComponent(p); },
     async listSubcollections(p){ const s = new Set(); for(const k of docs.keys()) if(k.startsWith(p + '/')){ const r = k.slice(p.length + 1).split('/'); if(r.length >= 2) s.add(r[0]); } return [...s]; },
     async listRootCollections(){ const s = new Set(); for(const k of docs.keys()) s.add(k.split('/')[0]); return [...s]; },
