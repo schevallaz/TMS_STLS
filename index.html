@@ -566,6 +566,7 @@
     <div class="card">
       <h2>Ranger une commande</h2>
       <div id="rangerStepHint" style="font-size:16px;font-weight:700;color:var(--ink);margin:0 0 8px;">📷 Étape 1 — Scanne l'étiquette de la palette ou du colis</div>
+      <div id="rangerAlerte" style="display:none;margin:0 0 10px;padding:12px;border:2px solid #c0392b;background:#fdecea;border-radius:10px;"></div>
       <div class="hint" id="rangerSelected" style="margin:0 0 4px;"></div>
       <div class="hint" id="rangerActiveItemLabel" style="margin:0 0 8px;font-weight:600;color:var(--ink);"></div>
       <div id="rangerScanUnavailable" class="hint" style="display:none;margin-bottom:10px;">Scan caméra indisponible ici (nécessite un hébergement en HTTPS). Utilise la saisie manuelle ci-dessous.</div>
@@ -2161,6 +2162,18 @@ function playBeep(){
   }catch(e){ console.error('beep error', e); }
 }
 
+// bip long grave (+ longue vibration) : étiquette refusée, le magasinier doit vérifier
+function playBeepLong(){
+  try{
+    if(!beepAudioCtx){ beepAudioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+    var ctx = beepAudioCtx, osc = ctx.createOscillator(), gain = ctx.createGain(), t = ctx.currentTime;
+    osc.connect(gain); gain.connect(ctx.destination); osc.type = 'square'; osc.frequency.value = 330;
+    gain.gain.setValueAtTime(0.001, t); gain.gain.exponentialRampToValueAtTime(0.9, t + 0.02);
+    gain.gain.setValueAtTime(0.9, t + 1.3); gain.gain.exponentialRampToValueAtTime(0.001, t + 1.4);
+    osc.start(t); osc.stop(t + 1.4);
+  }catch(e){ console.error('beep error', e); }
+  try{ if(navigator.vibrate) navigator.vibrate(1200); }catch(e){}
+}
 // 3 bips rapprochés (+ vibration) : la commande scannée est entièrement rangée
 function playBeepCommandeComplete(){
   [0, 420, 840].forEach(function(t){ setTimeout(playBeep, t); });
@@ -15193,6 +15206,11 @@ async function rangerLoadReception(ln, presetItemId){
   document.getElementById('rangerEmpRow').style.display = 'none';
   document.getElementById('rangerActiveItemLabel').textContent = '';
   renderRangerItems();
+  if(presetItemId && rangerDejaRange(rec.data, presetItemId)){
+    var mp = computeLabels(rec.data).find(function(x){ return x.itemId === presetItemId; });
+    rangerBloquer('L\'étiquette <b>'+escapeHtml((mp && mp.posLabel) || presetItemId)+'</b> de la commande '+escapeHtml(ln)+' est déjà rangée en <b>'+escapeHtml(rec.data.emplacements[presetItemId])+'</b>. Une étiquette ne se range qu\'une fois : pour la changer d\'emplacement, utilise « Déplacer ».', { ln: ln, item: presetItemId });
+    return;
+  }
   if(presetItemId){ selectRangerItem(presetItemId); }
   else rangerCentrerCamera();
 }
@@ -15207,7 +15225,7 @@ function renderRangerItems(){
     var current = emplacements[meta.itemId] || '';
     return '<div class="base-row"><span>'+(meta.posLabel||'Étiquette unique')+
       (current ? ' <b style="color:var(--accent);">→ '+escapeHtml(current)+'</b>' : ' <span style="color:var(--ink-soft);">non rangé</span>')+
-      '</span><button data-itemid="'+meta.itemId+'" style="background:none;border:none;color:var(--accent);font-weight:600;font-size:12.5px;cursor:pointer;">'+(current?'Modifier':'Ranger')+'</button></div>';
+      '</span>'+(rangerDejaRange(d, meta.itemId) ? '<span style="color:var(--ink-soft);font-size:12px;">rangée · « Déplacer » pour la changer</span>' : '<button data-itemid="'+meta.itemId+'" style="background:none;border:none;color:var(--accent);font-weight:600;font-size:12.5px;cursor:pointer;">Ranger</button>')+'</div>';
   }).join('');
   Array.prototype.forEach.call(el.querySelectorAll('button[data-itemid]'), function(btn){
     btn.addEventListener('click', function(){ selectRangerItem(btn.getAttribute('data-itemid')); });
@@ -15273,6 +15291,8 @@ document.getElementById('btnRangerSave').addEventListener('click', async functio
   if(isEmplacementNonUtilisable(code)){ banner('Cet emplacement est marqué non utilisable — choisis-en un autre'); return; }
 
   var rec = rangerRecordCache;
+  if(rangerBloque){ banner('Rangement bloqué : confirme d\'abord la vérification'); return; }
+  if(rangerDejaRange(rec.data, rangerActiveItemId)){ playBeepLong(); banner('⛔ Étiquette déjà rangée en '+rec.data.emplacements[rangerActiveItemId]+' : utilise « Déplacer » pour la changer d\'emplacement'); return; }
   if(!rec.data.emplacements) rec.data.emplacements = {};
   rec.data.emplacements[rangerActiveItemId] = code;
   await saveReceptionRecord(rangerReceptionId, rec);
@@ -15362,6 +15382,38 @@ function rangerScanLoop(){
 }
 // lecture d'un QR d'étiquette de commande : lien « …?r=R000123&item=… » (adresse de n'importe quel module, paramètres dans l'adresse ou après #),
 // ou numéro d'étiquette seul (R000123) ; renvoie { ln, item } ou null
+// ---- contrôles du rangement : une étiquette n'est rangée qu'une fois (ensuite : « Déplacer »), et pas d'étiquette d'une autre commande
+// tant que la commande en cours n'est pas entièrement rangée ----
+var rangerBloque = null;
+function rangerDejaRange(d, itemId){
+  var emp = (d.emplacements || {})[itemId], aff = (d.itemAffectation || {})[itemId];
+  return !!emp && !(aff && aff.type === 'retour');   // un article revenu de livraison (retour) doit être rangé à nouveau
+}
+function rangerResteARanger(){
+  if(!rangerReceptionId || !rangerRecordCache) return 0;
+  var d = rangerRecordCache.data; return computeLabels(d).filter(function(m){ return !rangerDejaRange(d, m.itemId); }).length;
+}
+function rangerBloquer(html, deplacer){
+  playBeepLong();
+  rangerBloque = { deplacer: deplacer || null };
+  rangerActiveItemId = null;
+  document.getElementById('rangerEmpRow').style.display = 'none';
+  document.getElementById('rangerActiveItemLabel').textContent = '';
+  var el = document.getElementById('rangerAlerte');
+  el.innerHTML = '<div style="font-weight:800;color:#c0392b;font-size:16px;margin-bottom:4px;">⛔ Rangement bloqué</div><div style="font-size:14px;">'+html+'</div>'+
+    '<div class="btn-row" style="margin-top:10px;gap:8px;flex-wrap:wrap;"><button type="button" class="btn primary" id="rangerAlerteOk" style="width:auto;">✔ J\'ai vérifié, je continue</button>'+
+    (deplacer ? '<button type="button" class="btn ghost" id="rangerAlerteDeplacer" style="width:auto;">↔ Déplacer cette étiquette</button>' : '')+'</div>';
+  el.style.display = 'block';
+  try{ el.scrollIntoView({ behavior:'smooth', block:'center' }); }catch(e){}
+}
+document.getElementById('rangerAlerte').addEventListener('click', function(ev){
+  var ok = ev.target.closest('#rangerAlerteOk'), dp = ev.target.closest('#rangerAlerteDeplacer'); if(!ok && !dp) return;
+  var b = rangerBloque; rangerBloque = null;
+  var el = document.getElementById('rangerAlerte'); el.style.display = 'none'; el.innerHTML = '';
+  rangerLastScan = { text: null, time: 0 };
+  if(dp && b && b.deplacer){ rangerCameraCoupee = true; stopRangerScan(); switchTab('hist'); setTimeout(function(){ moveLoadReception(b.deplacer.ln, b.deplacer.item); }, 50); return; }
+  renderRangerItems(); rangerCentrerCamera();
+});
 function lireQrEtiquette(text){
   var t = String(text || '').trim(); if(!t) return null;
   var s1 = stls1Decoder(t); if(s1) return { ln: s1.ln, item: s1.item, ag: s1.ag };
@@ -15376,7 +15428,24 @@ function lireQrEtiquette(text){
 }
 function qrLuCourt(text){ var t = String(text || '').replace(/\s+/g, ' ').trim(); return t.length > 70 ? t.slice(0, 70)+'…' : t; }
 function handleRangerScan(text){
+  if(rangerBloque) return;   // le magasinier doit d'abord vérifier et confirmer
   var et = lireQrEtiquette(text);
+  if(et){
+    var cur = rangerRecordCache && rangerReceptionId ? String(rangerRecordCache.data.labelNumber || '').toUpperCase() : '';
+    var meme = cur && cur === String(et.ln).toUpperCase(), reste = rangerResteARanger();
+    if(!meme && reste > 0){
+      rangerBloquer('L\'étiquette <b>'+escapeHtml(et.ln)+'</b> ne fait pas partie de la commande <b>'+escapeHtml(cur)+'</b> en cours de rangement ('+reste+' étiquette'+(reste > 1 ? 's' : '')+' encore à ranger). Vérifie la palette ou le colis avant de continuer.');
+      return;
+    }
+    if(meme && et.item){
+      var d = rangerRecordCache.data, meta = computeLabels(d).find(function(x){ return x.itemId === et.item; });
+      if(!meta){ rangerBloquer('Cette étiquette (<b>'+escapeHtml(et.ln)+' / '+escapeHtml(et.item)+'</b>) n\'existe pas dans la commande '+escapeHtml(cur)+' : son nombre de palettes ou de colis a peut-être changé. Vérifie et réimprime l\'étiquette si besoin.'); return; }
+      if(rangerDejaRange(d, et.item)){ rangerBloquer('L\'étiquette <b>'+escapeHtml(meta.posLabel || et.item)+'</b> de la commande '+escapeHtml(cur)+' est déjà rangée en <b>'+escapeHtml(d.emplacements[et.item])+'</b>. Une étiquette ne se range qu\'une fois : pour la changer d\'emplacement, utilise « Déplacer ».', { ln: et.ln, item: et.item }); return; }
+      if(et.item === rangerActiveItemId) return;   // même étiquette relue : on attend l'emplacement
+      playBeep(); selectRangerItem(et.item); return;
+    }
+    if(meme && rangerActiveItemId) return;
+  }
   if(!rangerReceptionId || !rangerActiveItemId){
     // étape 1 : on attend l'étiquette d'une commande
     if(et){ playBeep(); rangerLoadReception(et.ln, et.item); return; }
@@ -15390,9 +15459,7 @@ function handleRangerScan(text){
       document.getElementById('btnRangerSave').click();
       return;
     }
-    // une autre étiquette de commande scannée à la place de l'emplacement : on passe à cette commande
-    if(et && !(rangerRecordCache && String(rangerRecordCache.data.labelNumber || '').toUpperCase() === String(et.ln).toUpperCase() && (!et.item || et.item === rangerActiveItemId))){ playBeep(); rangerLoadReception(et.ln, et.item); return; }
-    if(et) return;   // même étiquette relue : on attend l'emplacement, sans message
+    if(et){ playBeep(); rangerLoadReception(et.ln, et.item); return; }   // commande précédente entièrement rangée : on passe à la suivante
     banner('QR non reconnu (pas une étiquette emplacement) — lu : « '+qrLuCourt(text)+' »');
   }
 }
@@ -17836,7 +17903,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0231';
+var APP_VERSION = '2026.0232';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){
