@@ -570,7 +570,7 @@
   <section id="tab-emporte" style="display:none;">
     <div class="card">
       <h2>Commandes Emporté</h2>
-      <p class="hint" style="margin:0 0 14px;">Retraits sur place — le client vient récupérer sa marchandise au dépôt.</p>
+      <p class="hint" style="margin:0 0 14px;">Retraits sur place — le client vient récupérer sa marchandise au dépôt. Seuls les retraits pas encore remis sont listés : un emporté remis part en facturation (une recherche le retrouve).</p>
       <div class="field">
         <input type="text" id="emporteSearch" placeholder="Rechercher : n° BL, contremarque...">
       </div>
@@ -697,7 +697,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0137';
+var APP_VERSION = '2026.0138';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -1150,7 +1150,11 @@ function renderBonList(opts){
   // opts: { elId, searchId, typeFilter, checkboxes (bool), ficheSortieRowId }
   var el = document.getElementById(opts.elId);
   var q = (document.getElementById(opts.searchId).value || '').trim().toLowerCase();
-  var items = state.bons.filter(function(b){ return opts.typeFilter((b.type||'livraison')); });
+  var items = state.bons.filter(function(b){ return opts.bonFilter ? opts.bonFilter(b) : opts.typeFilter((b.type||'livraison')); });
+  // BL livré (ST 40, 50 à facturer, 60 facturé), annulé ou retourné : il n'a plus rien à faire dans une liste « à livrer » / « à remettre »
+  // (une recherche le retrouve quand même, et il reste dans Bons de Livraison › Tous et dans Préparation facturation)
+  var finis = 0;
+  if(opts.sansFinis && !q){ var avF = items.length; items = items.filter(function(b){ return ['livre','annule','retourne'].indexOf(b.statut) < 0; }); finis = avF - items.length; }
   if(q){
     items = items.filter(function(b){
       return (b.numero||'').toLowerCase().indexOf(q)>=0 || (b.contremarque||'').toLowerCase().indexOf(q)>=0 || (opts.resume && clientsDuBL(b).toLowerCase().indexOf(q)>=0);
@@ -1749,7 +1753,7 @@ function renderBLActions(numero){
 function renderLivList(){
   renderSortiesEnAttenteBL();
   livMajControlesPeriode();
-  renderBonList({ elId:'livList', searchId:'livSearch', typeFilter: function(t){ return t!=='emporte'; }, checkboxes:true, ficheSortieRowId:'livFicheSortieRow', resume:true, periode:true });
+  renderBonList({ elId:'livList', searchId:'livSearch', bonFilter: function(b){ return (b.type||'livraison') !== 'emporte' && !blEstRetrait(b); }, checkboxes:true, ficheSortieRowId:'livFicheSortieRow', resume:true, periode:true, sansFinis:true });
   livCarteMajBadge();
   if(livCarte.ouverte) livCarteDessiner();
 }
@@ -4176,7 +4180,7 @@ function livCarteBornes(){
 }
 function livCarteBLs(){
   var bo = livCarteBornes();
-  return state.bons.filter(function(b){ return (b.type||'livraison') !== 'emporte' && !blEnTourneeEnCours(b) && b.dateLivraisonPrevue && b.dateLivraisonPrevue >= bo.du && b.dateLivraisonPrevue <= bo.au; });
+  return state.bons.filter(function(b){ return (b.type||'livraison') !== 'emporte' && !blEstRetrait(b) && ['livre','annule','retourne'].indexOf(b.statut) < 0 && !blEnTourneeEnCours(b) && b.dateLivraisonPrevue && b.dateLivraisonPrevue >= bo.du && b.dateLivraisonPrevue <= bo.au; });
 }
 function livCarteMajBadge(){
   var el = document.getElementById('livCarteNb'); if(!el) return;
@@ -4259,7 +4263,7 @@ document.addEventListener('click', function(ev){
 });
 
 function renderEmporteList(){
-  renderBonList({ elId:'emporteList', searchId:'emporteSearch', typeFilter: function(t){ return t==='emporte'; }, checkboxes:false });
+  renderBonList({ elId:'emporteList', searchId:'emporteSearch', bonFilter: function(b){ return b.type === 'emporte' || blEstRetrait(b); }, checkboxes:false, sansFinis:true });
 }
 document.getElementById('livSearch').addEventListener('input', renderLivList);
 document.getElementById('emporteSearch').addEventListener('input', renderEmporteList);
