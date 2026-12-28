@@ -695,7 +695,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0135';
+var APP_VERSION = '2026.0136';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -5821,45 +5821,63 @@ function rdvPanierRendre(){
   }); });
   rdvPanierCarte(groupes, couleurs);
 }
-// ── points superposés : plusieurs clients au même endroit → un point « ×n » qui s'éclate en étoile au clic ──
+// ── points superposés : plusieurs clients au même endroit ou si proches qu'ils se recouvrent à l'écran
+//    → un seul point (numéros ou « ×n ») qui s'éclate en étoile au clic ; regroupement recalculé à chaque zoom
 // marqueurs : marqueurs Leaflet déjà ajoutés à cible (carte ou calque) ; options.eclatLib (texte court) sert à l'étiquette du point groupé
 function carteEclater(map, marqueurs, cible){
-  if(!window.L || !map || !marqueurs || !marqueurs.length) return;
+  if(!window.L || !map || !marqueurs) return;
   cible = cible || map;
-  var grp = {};
-  marqueurs.forEach(function(m){ if(!m || !m.getLatLng) return; var ll = m.getLatLng(), k = ll.lat.toFixed(4)+','+ll.lng.toFixed(4); (grp[k] = grp[k] || []).push(m); });
-  var ouverts = [];
+  var ms = marqueurs.filter(function(m){ return m && m.getLatLng; }), orig = ms.map(function(m){ return m.getLatLng(); });
+  var groupes = [], ouvert = null, RAYON = 22;   // px : deux points plus proches que ça se recouvrent
   function fermer(){
-    ouverts.forEach(function(o){ o.ms.forEach(function(m){ cible.removeLayer(m); m.setLatLng(o.ll); }); o.jambes.forEach(function(j){ cible.removeLayer(j); }); o.jambes = []; o.ouvert = false; cible.addLayer(o.centre); });
-    ouverts = [];
+    if(!ouvert) return;
+    var o = ouvert; ouvert = null;
+    o.jambes.forEach(function(j){ cible.removeLayer(j); }); o.jambes = [];
+    o.idx.forEach(function(i){ cible.removeLayer(ms[i]); ms[i].setLatLng(orig[i]); });
+    cible.addLayer(o.centre);
   }
-  Object.keys(grp).forEach(function(k){
-    var ms = grp[k]; if(ms.length < 2) return;
-    var ll = ms[0].getLatLng(), libs = ms.map(function(m){ return m.options && m.options.eclatLib; }), tous = libs.every(function(x){ return x != null && x !== ''; });
-    var txt = tous && ms.length <= 3 ? libs.join('·') : '×'+ms.length, larg = Math.max(30, 10 + txt.length * 7);
-    var centre = L.marker(ll, { zIndexOffset: 500, title: ms.length+' clients à cette adresse : clique pour les voir', icon: L.divIcon({ className: '', iconSize: [larg, 30], iconAnchor: [larg / 2, 15],
-      html: '<div style="height:30px;min-width:30px;padding:0 6px;box-sizing:border-box;border-radius:15px;background:#212529;color:#fff;font:700 12px sans-serif;display:flex;align-items:center;justify-content:center;gap:2px;border:3px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);cursor:pointer;">'+txt+'</div>' }) });
-    var o = { ll: ll, ms: ms, centre: centre, jambes: [], ouvert: false };
-    ms.forEach(function(m){ cible.removeLayer(m); });
-    cible.addLayer(centre);
-    centre.on('click', function(ev){
-      if(ev && ev.originalEvent) L.DomEvent.stopPropagation(ev.originalEvent);
-      fermer();
-      var p = map.latLngToLayerPoint(ll), n = ms.length, r = Math.max(34, n * 11);
-      ms.forEach(function(m, i){
-        var a = 2 * Math.PI * i / n - Math.PI / 2, q = map.layerPointToLatLng(L.point(p.x + r * Math.cos(a), p.y + r * Math.sin(a)));
-        var j = L.polyline([ll, q], { color: '#212529', weight: 1.5, opacity: .7, interactive: false });
-        o.jambes.push(j); cible.addLayer(j);
-        m.setLatLng(q); cible.addLayer(m);
-      });
-      cible.removeLayer(centre);
-      var pt = L.circleMarker(ll, { radius: 4, color: '#212529', weight: 1, fillColor: '#212529', fillOpacity: 1, interactive: false });
-      o.jambes.push(pt); cible.addLayer(pt);
-      o.ouvert = true; ouverts.push(o);
+  function ouvrir(o){
+    if(ouvert) fermer();
+    var p = map.latLngToLayerPoint(o.ll), n = o.idx.length, r = Math.max(36, n * 12);
+    cible.removeLayer(o.centre);
+    o.jambes = [L.circleMarker(o.ll, { radius: 4, color: '#212529', weight: 1, fillColor: '#212529', fillOpacity: 1, interactive: false })];
+    o.idx.forEach(function(i, k){
+      var a = 2 * Math.PI * k / n - Math.PI / 2, q = map.layerPointToLatLng(L.point(p.x + r * Math.cos(a), p.y + r * Math.sin(a)));
+      o.jambes.push(L.polyline([o.ll, q], { color: '#212529', weight: 1.5, opacity: .7, interactive: false }));
+      ms[i].setLatLng(q);
     });
-  });
-  if(!map._eclatEcoute){ map._eclatEcoute = {}; map.on('click zoomstart', function(){ Object.keys(map._eclatEcoute).forEach(function(k){ map._eclatEcoute[k](); }); }); }
-  map._eclatEcoute[L.stamp(cible)] = fermer;   // un seul jeu actif par carte / calque (le dernier dessiné)
+    o.jambes.forEach(function(j){ cible.addLayer(j); });
+    o.idx.forEach(function(i){ cible.addLayer(ms[i]); });
+    ouvert = o;
+  }
+  function regrouper(){
+    if(!map._loaded) return;
+    fermer();
+    groupes.forEach(function(o){ cible.removeLayer(o.centre); });
+    groupes = [];
+    var pts = orig.map(function(ll){ return map.latLngToLayerPoint(ll); }), pris = [];
+    ms.forEach(function(m, i){ m.setLatLng(orig[i]); if(!cible.hasLayer(m)) cible.addLayer(m); });
+    for(var i = 0; i < ms.length; i++){
+      if(pris[i]) continue;
+      var idx = [i]; pris[i] = true;
+      for(var j = i + 1; j < ms.length; j++) if(!pris[j] && pts[i].distanceTo(pts[j]) < RAYON){ idx.push(j); pris[j] = true; }
+      if(idx.length < 2) continue;
+      var lat = 0, lon = 0; idx.forEach(function(k){ lat += orig[k].lat; lon += orig[k].lng; cible.removeLayer(ms[k]); });
+      var ll = L.latLng(lat / idx.length, lon / idx.length), libs = idx.map(function(k){ return ms[k].options && ms[k].options.eclatLib; });
+      var tous = libs.every(function(x){ return x != null && x !== ''; }), txt = tous && idx.length <= 3 ? libs.join('·') : '×'+idx.length, larg = Math.max(30, 12 + txt.length * 7);
+      var centre = L.marker(ll, { zIndexOffset: 500, title: idx.length+' clients à cet endroit : clique pour les voir', icon: L.divIcon({ className: '', iconSize: [larg, 30], iconAnchor: [larg / 2, 15],
+        html: '<div style="height:30px;min-width:30px;padding:0 6px;box-sizing:border-box;border-radius:15px;background:#212529;color:#fff;font:700 12px sans-serif;display:flex;align-items:center;justify-content:center;border:3px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);cursor:pointer;">'+txt+'</div>' }) });
+      var o = { ll: ll, idx: idx, centre: centre, jambes: [] };
+      centre.on('click', (function(o){ return function(ev){ if(ev && ev.originalEvent) L.DomEvent.stopPropagation(ev.originalEvent); ouvrir(o); }; })(o));
+      cible.addLayer(centre); groupes.push(o);
+    }
+  }
+  if(!map._eclat){ map._eclat = {};
+    map.on('click zoomstart', function(){ Object.keys(map._eclat).forEach(function(k){ map._eclat[k].fermer(); }); });
+    map.on('zoomend', function(){ Object.keys(map._eclat).forEach(function(k){ map._eclat[k].regrouper(); }); });
+  }
+  map._eclat[L.stamp(cible)] = { fermer: fermer, regrouper: regrouper };   // un seul jeu actif par carte / calque (le dernier dessiné)
+  if(map._loaded) regrouper(); else map.whenReady(regrouper);
 }
 async function rdvPanierCarte(groupes, couleurs){
   try{ await frCharger('leaflet'); }catch(e){ var el0 = document.getElementById('rdvPanMap'); if(el0) el0.innerHTML = '<div class="empty">Carte indisponible</div>'; return; }
