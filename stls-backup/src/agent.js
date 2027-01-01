@@ -6,6 +6,8 @@
 // - chaque minute : envoi automatique des POD par e-mail aux clients qui l'ont activé (src/pod.js) ;
 // - toutes les 5 minutes : portail client des RDV et e-mails de RDV pris ou modifiés (src/portail.js).
 // Réglages lus dans stls_backup/config (Paramètres › Sauvegardes du TMS).
+// Deux NAS possibles (src/relais.js) : AGENT_ROLE=principal sur le NAS du dépôt, AGENT_ROLE=secours sur l'autre NAS ;
+// un seul agent actif à la fois, le secours prend le relais si le principal ne donne plus signe de vie (panne internet).
 const fs = require('fs');
 const path = require('path');
 const O = require('./outils');
@@ -15,6 +17,8 @@ function creerAgent(store, opts){
   const racine = opts.racine || '/backup';
   let occupe = null, cfg = OP.fusionConfig(null), dernierEchec = {}, arret = false;
   const log = (...a) => { if(!opts.silencieux) console.log(O.horodatage(), ...a); };
+  const relais = opts.relais || null;
+  const actif = () => !relais || relais.estActif();   // sans relais (un seul NAS) : toujours actif
 
   async function lireConfig(){
     try{ cfg = OP.fusionConfig(await store.getDoc('stls_backup/config')); }catch(e){ log('config illisible', e.message); }
@@ -23,7 +27,7 @@ function creerAgent(store, opts){
   async function etat(patch){
     let disque;
     try{ disque = OP.verifierDisque(OP.dossierCible(racine, cfg)); }catch(e){ disque = { ok: false, message: e.message }; }
-    const e = Object.assign({ agentVersion: OP.VERSION, vu: new Date().toISOString(), dossier: cfg.dossier, heure: cfg.heure, disque, enCours: occupe || '' }, patch || {});
+    const e = Object.assign({ agentVersion: OP.VERSION, vu: new Date().toISOString(), dossier: cfg.dossier, heure: cfg.heure, disque, enCours: occupe || '' }, relais ? { agentNom: relais.nom, agentRole: relais.role } : {}, patch || {});
     try{ await store.setDoc('stls_backup/etat', e, true); }catch(err){ log('etat', err.message); }
     return disque;
   }
@@ -63,7 +67,7 @@ function creerAgent(store, opts){
 
   // demandes du TMS, une à la fois, dans l'ordre
   async function traiterDemandes(){
-    if(occupe) return;
+    if(occupe || !actif()) return;
     let liste;
     try{ liste = await store.listWhere('stls_backup_demandes', 'statut', '==', 'en_attente'); }catch(e){ log('demandes', e.message); return; }
     liste.sort((a, b) => String(a.data.demandeLe || '').localeCompare(String(b.data.demandeLe || '')));
@@ -93,30 +97,43 @@ function creerAgent(store, opts){
   }
 
   async function cycle(){
+    if(!actif()) return;   // agent en veille : l'autre NAS travaille
     await lireConfig();
     const disque = await etat({ prochaineQuotidienne: heureDue(O.jourIso()).toISOString() });
     if(disque.ok) await planifier();
   }
   async function demarrer(){
-    log('agent de sauvegarde', OP.VERSION, '— dossier', racine);
-    await lireConfig(); await publierListe(); await cycle();
+    log('agent de sauvegarde', OP.VERSION, '— dossier', racine, relais ? '— ' + relais.nom + ' (' + relais.role + ')' : '');
+    if(relais){
+      await relais.cycle();
+      let etaitActif = relais.estActif();
+      const boucleRelais = async () => {
+        if(arret) return;
+        try{ await relais.cycle(); }catch(e){ log('relais', e.message); }
+        if(relais.estActif() && !etaitActif){ try{ await lireConfig(); await publierListe(); await cycle(); }catch(e){ log('reprise', e.message); } }   // relais pris : rattrapage immédiat
+        etaitActif = relais.estActif();
+        setTimeout(boucleRelais, 30000);
+      };
+      setTimeout(boucleRelais, 30000);
+    }
+    await lireConfig(); if(actif()){ await publierListe(); await cycle(); }
     const boucle = async () => { if(arret) return; try{ await traiterDemandes(); }catch(e){ log('demandes', e.message); } setTimeout(boucle, 15000); };
     const boucleMinute = async () => { if(arret) return; try{ await cycle(); }catch(e){ log('cycle', e.message); } setTimeout(boucleMinute, 60000); };
     setTimeout(boucle, 2000); setTimeout(boucleMinute, 60000);
     // envoi automatique des POD par e-mail (clients pour qui l'option est activée dans le TMS)
     if(opts.pod !== false){
       const pod = require('./pod').creerEnvoiPod(store, { silencieux: opts.silencieux });
-      const bouclePod = async () => { if(arret) return; try{ await pod.cycle(); }catch(e){ log('POD', e.message); } setTimeout(bouclePod, 60000); };
+      const bouclePod = async () => { if(arret) return; try{ if(actif()) await pod.cycle(); }catch(e){ log('POD', e.message); } setTimeout(bouclePod, 60000); };
       setTimeout(bouclePod, 20000);
     }
     // portail client : fiche des RDV de chaque client qui l'a activé + e-mail à chaque RDV pris ou modifié (src/portail.js)
     if(opts.portail !== false){
       const portail = require('./portail').creerPortail(store, { silencieux: opts.silencieux });
-      const bouclePortail = async () => { if(arret) return; try{ await portail.cycle(); }catch(e){ log('portail', e.message); } setTimeout(bouclePortail, 5 * 60000); };
+      const bouclePortail = async () => { if(arret) return; try{ if(actif()) await portail.cycle(); }catch(e){ log('portail', e.message); } setTimeout(bouclePortail, 5 * 60000); };
       setTimeout(bouclePortail, 40000);
     }
     // contrôle d'intégrité de toutes les archives chaque dimanche à l'heure de la sauvegarde + 1 h
-    setInterval(async () => { const d = new Date(); if(d.getDay() === 0 && d.getHours() === ((+String(cfg.heure).split(':')[0] + 1) % 24) && d.getMinutes() === 0) try{ await executer('Contrôle hebdomadaire', () => OP.controle(store, racine, cfg, '', 'agent (hebdomadaire)')); }catch(e){} }, 60000);
+    setInterval(async () => { const d = new Date(); if(actif() && d.getDay() === 0 && d.getHours() === ((+String(cfg.heure).split(':')[0] + 1) % 24) && d.getMinutes() === 0) try{ await executer('Contrôle hebdomadaire', () => OP.controle(store, racine, cfg, '', 'agent (hebdomadaire)')); }catch(e){} }, 60000);
   }
   return { demarrer, cycle, planifier, traiterDemandes, lireConfig, publierListe, arreter: () => { arret = true; }, etat: () => occupe };
 }
@@ -124,6 +141,8 @@ function creerAgent(store, opts){
 if(require.main === module){
   const { creer } = require('./store-firebase');
   const store = creer({ bucket: process.env.STORAGE_BUCKET || 'gestion-depot-de9a4.firebasestorage.app' });
-  creerAgent(store, { racine: process.env.BACKUP_ROOT || '/backup' }).demarrer().catch(e => { console.error(e); process.exit(1); });
+  // relais entre deux NAS : activé dès que AGENT_ROLE est renseigné (principal ou secours)
+  const relais = process.env.AGENT_ROLE ? require('./relais').creerRelais(store, { nom: process.env.AGENT_NOM || require('os').hostname(), role: process.env.AGENT_ROLE, version: OP.VERSION }) : null;
+  creerAgent(store, { racine: process.env.BACKUP_ROOT || '/backup', relais }).demarrer().catch(e => { console.error(e); process.exit(1); });
 }
 module.exports = { creerAgent };

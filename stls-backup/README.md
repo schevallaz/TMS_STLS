@@ -53,6 +53,43 @@ Dans les journaux, la ligne `agent de sauvegarde 1.0.0 — dossier /backup` doit
 ### 4. Règles Firestore
 Publie la dernière version des règles (`regles-firestore-v35.txt` ou plus récente), à la racine du dépôt, dans Console Firebase › Firestore › Règles.
 
+## Deuxième NAS en secours (panne internet)
+
+Depuis la version 1.2.0, l'agent peut tourner sur **deux NAS à la fois**, à deux endroits avec deux connexions internet différentes. Un seul travaille ; l'autre attend.
+
+| Situation | Ce qui se passe |
+|---|---|
+| Les deux NAS sont en ligne | Le NAS **principal** (dépôt) fait tout : sauvegardes, demandes du TMS, POD par e-mail, portail client. Le **secours** reste en veille. |
+| Panne internet (ou NAS éteint) au dépôt | Au bout de **3 minutes** sans signe de vie du principal, le secours prend le relais et rattrape aussitôt ce qui était dû (sauvegarde du jour, POD en attente). |
+| Le dépôt revient | Le secours rend la main dans la minute. Jamais deux agents actifs en même temps : pas de POD envoyé deux fois. |
+
+Le TMS (Paramètres › Sauvegardes › 📡 État) affiche les deux NAS, celui qui est actif et les dernières bascules.
+
+### Installer le secours sur le deuxième NAS
+1. Sur le deuxième NAS : paquet **Docker** (DSM 7.1) ou **Container Manager** (DSM 7.2 et plus), SSH activé.
+2. Crée le dossier partagé `STLS-Backup` et le dossier `/volume1/docker/stls-backup/secrets/`.
+3. Copie-y **toi-même** les deux fichiers secrets du premier NAS, `compte-service.json` et `smtp.env` (File Station, ou une clé USB). Ne les envoie à personne et ne les mets pas dans GitHub.
+4. En SSH :
+```sh
+cd /volume1/docker
+sudo git clone https://github.com/schevallaz/TMS_STLS.git stls-tms
+cd stls-tms/stls-backup
+printf 'AGENT_ROLE=secours\nAGENT_NOM=SECOURS\n' | sudo tee .env
+sudo docker-compose up -d --build
+sudo docker logs -f stls-backup     # « … — SECOURS (secours) » puis « passe en VEILLE »
+```
+5. Sur le NAS du **dépôt**, déclare-le comme principal puis relance l'agent :
+```sh
+cd /volume1/docker/stls-tms/stls-backup
+sudo git pull
+printf 'AGENT_ROLE=principal\nAGENT_NOM=DEPOT\n' | sudo tee .env
+sudo docker-compose up -d --build
+```
+Sans fichier `.env`, l'agent fonctionne seul comme avant.
+
+### Garder les sauvegardes au même endroit
+Pendant une panne, les sauvegardes sont écrites sur le NAS de secours. Pour retrouver toutes les archives sur les deux NAS, synchronise le dossier `STLS-Backup` dans les deux sens avec **Synology Drive ShareSync** (ou une tâche Hyper Backup de chaque côté). Une restauration ou une purge demandée depuis le TMS est faite par le NAS actif, avec les archives qu'il a sur son disque.
+
 ## Envoi automatique des POD par e-mail
 
 Les emportés remis au comptoir dans STLS LOG (nom, photo, signature) reçoivent aussi leur POD, avec le même réglage client : « Preuve de remise », trace `stls_pod_envois/retrait_<agence>_<BL>`.

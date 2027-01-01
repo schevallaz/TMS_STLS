@@ -38,6 +38,8 @@ function creer(opts){
     async listRootCollections(){ return (await db.listCollections()).map(c => c.id); },
     async setDoc(p, data, merge){ await db.doc(p).set(depuisJson(data), merge ? { merge: true } : {}); },
     async deleteDoc(p){ await db.doc(p).delete(); },
+    // lecture + écriture d'un document en une transaction : fn(valeurActuelle) → { ecrire, resultat }
+    async transaction(p, fn){ return db.runTransaction(async t => { const ref = db.doc(p), s = await t.get(ref); const r = fn(s.exists ? versJson(s.data()) : null) || {}; if(r.ecrire) t.set(ref, depuisJson(r.ecrire)); return r.resultat; }); },
     async addDoc(c, data){ const r = await db.collection(c).add(depuisJson(data)); return r.id; },
     async listFiles(prefix){ const [f] = await bucket.getFiles({ prefix }); return f.map(x => ({ path: x.name, taille: +x.metadata.size || 0, type: x.metadata.contentType || '' })); },
     async download(p){ const [b] = await bucket.file(p).download(); return b; },

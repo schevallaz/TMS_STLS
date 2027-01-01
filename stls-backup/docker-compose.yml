@@ -10,6 +10,10 @@ services:
       - TZ=Europe/Paris
       - BACKUP_ROOT=/backup
       - STORAGE_BUCKET=gestion-depot-de9a4.firebasestorage.app
+      # relais entre deux NAS (voir README « Deuxième NAS en secours ») : valeurs lues dans le fichier .env de ce dossier
+      # (non versionné) ; vides = un seul NAS, l'agent travaille seul comme avant
+      - AGENT_ROLE=${AGENT_ROLE:-}
+      - AGENT_NOM=${AGENT_NOM:-}
     # boîte mail d'envoi des POD (SMTP) : fichier hors du dépôt Git, voir README « Envoi automatique des POD »
     env_file:
       - /volume1/docker/stls-backup/secrets/smtp.env

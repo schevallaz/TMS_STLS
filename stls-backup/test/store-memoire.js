@@ -14,6 +14,7 @@ function creer(){
     async listRootCollections(){ const s = new Set(); for(const k of docs.keys()) s.add(k.split('/')[0]); return [...s]; },
     async setDoc(p, data, merge){ docs.set(p, merge && docs.has(p) ? Object.assign(clone(docs.get(p)), clone(data)) : clone(data)); },
     async deleteDoc(p){ docs.delete(p); },
+    async transaction(p, fn){ if(this._horsLigne) throw new Error('hors ligne'); const r = fn(docs.has(p) ? clone(docs.get(p)) : null) || {}; if(r.ecrire) docs.set(p, clone(r.ecrire)); return r.resultat; },
     async addDoc(c, data){ const id = 'x' + Math.random().toString(36).slice(2, 10); docs.set(c + '/' + id, clone(data)); return id; },
     async listFiles(prefix){ return [...files.keys()].filter(k => k.startsWith(prefix)).map(k => ({ path: k, taille: files.get(k).length })); },
     async download(p){ if(!files.has(p)) throw new Error('absent ' + p); return Buffer.from(files.get(p)); },

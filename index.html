@@ -17321,6 +17321,7 @@ function sauvOuvrir(){
   var err = function(e){ console.error('sauvegardes', e); var el = document.getElementById('sauvEtat'); if(el) el.innerHTML = '<div style="color:var(--danger);font-size:13px;">⚠ Lecture impossible ('+escapeHtml((e && e.code) || 'erreur')+'). Les règles Firestore v26 sont-elles publiées ?</div>'; };
   var col = db.collection('stls_backup');
   sauv.ecoutes.push(col.doc('etat').onSnapshot(function(d){ sauv.etat = d.exists ? d.data() : null; sauvRendre(); }, err));
+  sauv.ecoutes.push(col.doc('relais').onSnapshot(function(d){ sauv.relais = d.exists ? d.data() : null; sauvRendreEtat(); }, function(){}));   // deux NAS : lequel est actif
   sauv.ecoutes.push(col.doc('archives').onSnapshot(function(d){ sauv.archives = (d.exists && d.data().fichiers) || []; sauvRendre(); }, err));
   sauv.ecoutes.push(col.doc('config').onSnapshot(function(d){ sauv.config = d.exists ? d.data() : null; sauvRendre(); }, err));
   sauv.ecoutes.push(db.collection('stls_backup_journal').orderBy('debut', 'desc').limit(60).onSnapshot(function(s){ sauv.journal = s.docs.map(function(d){ return d.data(); }); sauvRendre(); }, err));
@@ -17360,7 +17361,7 @@ function sauvRendreEtat(){
   h += '<div class="sub" style="font-size:13.5px;line-height:1.7;">'+(enLigne ? '🟢 Agent en ligne' : '🔴 Agent hors ligne')+' · version '+escapeHtml(e.agentVersion || '?')+' · vu le '+sauvQuand(e.vu)+'<br>'+
     '💽 Dossier : <b>'+escapeHtml(c.dossier)+'</b> '+(dk.ok ? '✅'+(dk.libre != null ? ' · '+sauvTaille(dk.libre)+' libres sur '+sauvTaille(dk.total) : '') : '❌')+'<br>'+
     '🗓 Sauvegarde quotidienne chaque jour à <b>'+escapeHtml(c.heure)+'</b> · dernière : '+(e.derniereQuotidienne ? escapeHtml(e.derniereQuotidienne.fichier)+' ('+sauvQuand(e.derniereQuotidienne.le)+')' : '—')+'<br>'+
-    '🗄 BACKUP du mois écoulé : '+(c.backupMensuelAuto ? 'automatique le 1er du mois' : 'manuel')+(e.enCours ? '<br>⏳ <b>En cours :</b> '+escapeHtml(e.enCours) : '')+'</div>';
+    '🗄 BACKUP du mois écoulé : '+(c.backupMensuelAuto ? 'automatique le 1er du mois' : 'manuel')+(e.enCours ? '<br>⏳ <b>En cours :</b> '+escapeHtml(e.enCours) : '')+sauvRelaisHtml()+'</div>';
   h += '<div class="btn-row" style="gap:6px;"><button class="btn ghost" data-sauv="relancer" style="width:auto;">🔁 Relancer la sauvegarde du '+escapeHtml(fmtDateSauv(sauvJourARelancer()))+'</button><button class="btn ghost" data-sauv="controle-tout" style="width:auto;">🔎 Contrôler toutes les archives</button></div>';
   var dem = sauv.demandes.slice(0, 6);
   if(dem.length) h += '<div class="sub" style="margin-top:10px;font-weight:700;">Dernières demandes</div>'+dem.map(function(d){
@@ -17368,6 +17369,20 @@ function sauvRendreEtat(){
     return '<div class="sub" style="font-size:12.5px;">'+(SAUV_TYPES[d.type] || escapeHtml(d.type))+' '+escapeHtml(d.du ? d.du+' → '+d.au : (d.fichier || d.jour || ''))+' · '+st+' · '+escapeHtml(d.par || '')+' · '+sauvQuand(d.demandeLe)+(d.message ? ' · <span style="color:var(--danger);">'+escapeHtml(d.message)+'</span>' : '')+'</div>';
   }).join('');
   el.innerHTML = h;
+}
+// relais entre deux NAS (agent 1.2.0) : NAS actif, NAS en veille et dernières bascules
+function sauvRelaisHtml(){
+  var r = sauv.relais; if(!r || !r.agents) return '';
+  var noms = Object.keys(r.agents); if(noms.length < 2 && !(r.actif && r.actif.role === 'secours')) return '';
+  var act = r.actif && r.actif.nom, frais = function(n){ return Date.now() - new Date(r.agents[n].vu).getTime() < 3*60000; };
+  var lignes = noms.sort(function(a, b){ return r.agents[a].role === 'principal' ? -1 : 1; }).map(function(n){
+    var a = r.agents[n]; return (n === act ? '🟢 <b>'+escapeHtml(n)+'</b> (actif)' : (frais(n) ? '🟡 '+escapeHtml(n)+' (en veille)' : '🔴 '+escapeHtml(n)+' (injoignable)'))+' · '+(a.role === 'secours' ? 'secours' : 'principal')+' · vu le '+sauvQuand(a.vu);
+  });
+  var h = '<br>🖥 <b>Deux NAS</b> : '+lignes.join(' — ');
+  if(r.actif && r.actif.role === 'secours') h += '<br><span style="color:#9a6700;font-weight:700;">⚠ Le NAS de secours travaille depuis le '+sauvQuand(r.actif.depuis)+' : les nouvelles sauvegardes sont écrites sur lui.</span>';
+  var hist = (r.historique || []).slice(0, 3);
+  if(hist.length) h += '<br><span style="font-size:12px;color:var(--ink-soft);">Bascules : '+hist.map(function(x){ return sauvQuand(x.le)+' '+escapeHtml(x.evenement)+' ('+escapeHtml(x.par)+')'; }).join(' · ')+'</span>';
+  return h;
 }
 function fmtDateSauv(iso){ var p = String(iso).split('-'); return p.length === 3 ? p[2]+'/'+p[1]+'/'+p[0] : iso; }
 function sauvBornes(){
@@ -17904,7 +17919,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0233';
+var APP_VERSION = '2026.0234';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){

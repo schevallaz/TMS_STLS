@@ -6,7 +6,7 @@
   "private": true,
   "scripts": {
     "start": "node src/agent.js",
-    "test": "node test/test-agent.js"
+    "test": "node test/test-agent.js && node test/test-relais.js"
   },
   "engines": {
     "node": ">=18.15"

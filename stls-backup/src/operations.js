@@ -7,7 +7,7 @@ const O = require('./outils');
 const S = require('./selection');
 const A = require('./archive');
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const CONFIG_DEFAUT = {
   heure: '23:00', dossier: 'STLS',
   perimetre: { bl_tournees: true, preuves: true, sorties: true, journaux: true },
