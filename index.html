@@ -17264,7 +17264,7 @@ function migrerMenusVersTuiles(){
     T('kpi', 'Tableau de bord', '📊', E('kpi'), { roles: ['manager'] }),
     T('tarifs', 'Tarifs', '💶', U('tarifs.html'), { roles: ['manager'] }),
     T('fraisroute', 'Frais de route', '⛽', U('frais-route.html'), { roles: ['manager'] }),
-    T('facturation', 'Facturation (à venir)', '🧾', U('facturation.html'), { actif: false })
+    T('facturation', 'Facturation', '🧾', U('facturation.html'), { roles: ['manager'] })
   ]);
 
   // Paramètres
@@ -17919,7 +17919,7 @@ async function navEdRevenir(version){
 
 (function(){ var v = document.getElementById('navMoteurVersion'); if(v) v.textContent = 'Moteur de tuiles '+NAV_MOTEUR_VERSION; })();
 
-var APP_VERSION = '2026.0234';
+var APP_VERSION = '2026.0235';
 (function(){ var g = document.getElementById('gateVersion'); if(g) g.textContent = APP_VERSION; })();
 
 function updateBrandingUI(){

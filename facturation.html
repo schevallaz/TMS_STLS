@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Facturation – STLS</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧾</text></svg>">
+<style>
+:root{
+  --ink:#1c1c1a; --ink-soft:#5f5e5a; --line:#dcdad2; --line-strong:#b4b2a9;
+  --bg:#f6f5f0; --card:#fff; --accent:#0f6e56; --accent-light:#e1f5ee;
+  --danger:#a32d2d; --danger-light:#fcebeb; --warn:#9a6700; --warn-light:#fff3cd;
+}
+*{box-sizing:border-box;}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);}
+.app{max-width:980px;margin:0 auto;padding:12px 12px 60px;}
+header.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 4px;}
+header.top h1{font-size:19px;margin:0;}
+header.top .sp{flex:1;}
+header.top small{color:var(--ink-soft);}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px;}
+.card h2{font-size:16px;margin:0 0 10px;}
+.card h3{font-size:14px;margin:16px 0 8px;color:var(--accent);}
+.hint{font-size:12.5px;color:var(--ink-soft);margin:0 0 8px;}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px 14px;}
+.field label{display:block;font-size:12.5px;color:var(--ink-soft);margin-bottom:4px;font-weight:600;}
+.field input,.field select,.field textarea{width:100%;padding:9px 10px;border:1px solid var(--line-strong);border-radius:9px;font-size:14.5px;background:#fff;font-family:inherit;}
+.field input:disabled,.field select:disabled,.field textarea:disabled{background:#f1f0ea;color:var(--ink-soft);}
+.btn{padding:10px 14px;border-radius:10px;border:1px solid var(--line-strong);background:#fff;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;}
+.btn.danger{color:var(--danger);border-color:#e3b3ad;}
+.btn:disabled{opacity:.5;cursor:default;}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+.tuiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin-bottom:14px;}
+.tuile{display:flex;flex-direction:column;gap:2px;text-align:left;padding:12px 14px;border:1px solid var(--line-strong);border-radius:12px;background:#fff;cursor:pointer;font-family:inherit;min-height:80px;position:relative;}
+.tuile .ic{font-size:22px;} .tuile .tt{font-weight:700;font-size:14.5px;margin-top:4px;} .tuile .st{font-size:12px;color:var(--ink-soft);}
+.tuile .nb{position:absolute;top:10px;right:12px;font-weight:700;font-size:12.5px;color:var(--ink-soft);}
+.tuile.active{border:2px solid var(--accent);background:var(--accent-light);padding:11px 13px;}
+table{width:100%;border-collapse:collapse;font-size:13.5px;}
+th{text-align:left;background:#efeee8;padding:7px 8px;font-size:12.5px;}
+td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top;}
+tr.clic{cursor:pointer;} tr.clic:hover td{background:#fafaf6;}
+.badge{display:inline-block;border-radius:8px;padding:1px 7px;font-size:11.5px;font-weight:700;}
+.b-ok{background:var(--accent-light);color:var(--accent);} .b-warn{background:var(--warn-light);color:var(--warn);} .b-off{background:#eee;color:#777;}
+.msg{font-size:13px;margin-top:8px;} .msg.ok{color:var(--accent);} .msg.err{color:var(--danger);}
+.alerte{padding:10px 12px;border-radius:10px;background:var(--warn-light);color:#5c4100;font-size:13.5px;margin-bottom:12px;}
+.alerte.err{background:var(--danger-light);color:var(--danger);}
+#login{max-width:380px;margin:60px auto;}
+.apercu{font-family:Consolas,monospace;background:#f1f0ea;border-radius:8px;padding:2px 8px;font-weight:700;}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#1c1c1a;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:50;}
+.toast.on{opacity:1;}
+</style>
+</head>
+<body>
+<div class="card" id="login" hidden>
+  <h2>🧾 Facturation – STLS</h2>
+  <p class="hint">Connecte-toi avec ton compte du TMS.</p>
+  <div class="field"><label for="lg-email">E-mail</label><input id="lg-email" type="email" autocomplete="username"></div>
+  <div class="field" style="margin-top:8px;"><label for="lg-pass">Mot de passe</label><input id="lg-pass" type="password" autocomplete="current-password"></div>
+  <div class="row" style="margin-top:12px;"><button class="btn primary" id="lg-btn">Se connecter</button></div>
+  <div class="msg err" id="lg-err"></div>
+</div>
+
+<div class="app" id="app" hidden>
+  <header class="top">
+    <h1>🧾 Facturation</h1><small id="ver"></small>
+    <span class="sp"></span>
+    <label class="field" style="margin:0;display:flex;align-items:center;gap:6px;"><span style="font-size:12.5px;color:var(--ink-soft);font-weight:600;">Agence</span><select id="agence" style="width:auto;"></select></label>
+    <small id="who"></small>
+    <button class="btn" id="logout">Déconnexion</button>
+  </header>
+  <div id="bandeau"></div>
+  <div class="tuiles" id="tuiles">
+    <button class="tuile" data-vue="societe"><span class="ic">🏢</span><span class="tt">Société et mentions</span><span class="st">Coordonnées, banque, mentions légales</span></button>
+    <button class="tuile" data-vue="numeros"><span class="ic">🔢</span><span class="tt">Numérotation</span><span class="st">Factures, avoirs, devis</span></button>
+    <button class="tuile" data-vue="compta"><span class="ic">📒</span><span class="tt">Comptes et TVA</span><span class="st">Journaux, TVA, sous-comptes de vente</span></button>
+    <button class="tuile" data-vue="clients"><span class="ic">👥</span><span class="tt">Clients</span><span class="nb" id="nb-clients"></span><span class="st">Compte 411, paiement, SIREN</span></button>
+    <button class="tuile" data-vue="catalogue"><span class="ic">📦</span><span class="tt">Catalogue</span><span class="nb" id="nb-articles"></span><span class="st">Prestations et marchandises</span></button>
+  </div>
+  <div id="vue"></div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script type="module">
+/* ============================================================
+   Facturation – STLS – étape E1 : socle
+   Paramètres société et mentions, numérotation légale, comptes et TVA, fiches de facturation des clients, catalogue.
+   Données : stls_facturation/parametres (réglages société, numérotation, comptes)
+             stls_facturation_clients/{agence}_{code} (réglages de facturation d'un client du TMS)
+             stls_facturation_articles/{code} (catalogue)
+   Lecture : tout compte du TMS ; écriture : administrateur (règles Firestore v38).
+   ============================================================ */
+const VERSION = "1.0 (E1)";
+const firebaseConfig = {
+  apiKey: "AIzaSyDEOdOoZyWmKZyDDe6c83TBBiMQUF5z1Qk",
+  authDomain: "gestion-depot-de9a4.firebaseapp.com",
+  projectId: "gestion-depot-de9a4",
+  storageBucket: "gestion-depot-de9a4.firebasestorage.app",
+  messagingSenderId: "521206560933",
+  appId: "1:521206560933:web:22bead871abbd50d19354c"
+};
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, deleteDoc, collection, onSnapshot, query, where } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+const app = initializeApp(firebaseConfig), auth = getAuth(app), db = getFirestore(app);
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+const num = t => { const v = String(t == null ? "" : t).trim().replace(/\s/g, "").replace(",", "."); return v === "" ? NaN : Number(v); };
+const fr = n => (typeof n === "number" && isFinite(n)) ? String(n).replace(".", ",") : "";
+const eur = n => (typeof n === "number" && isFinite(n)) ? n.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €" : "—";
+let toastT; const toast = (t, ms) => { const e = $("#toast"); e.textContent = t; e.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove("on"), ms || 3000); };
+
+/* ---------- valeurs par défaut ---------- */
+const CONDITIONS = { reception: "À réception", j30: "30 jours", j30fdm: "30 jours fin de mois", j45fdm: "45 jours fin de mois", j60: "60 jours" };
+const MODES = { virement: "Virement", cheque: "Chèque", prelevement: "Prélèvement", lcr: "LCR", cb: "Carte bancaire", especes: "Espèces" };
+const TAUX_TVA = ["20", "10", "5.5", "0"];
+const TYPES_NUM = { FA: "Factures", AV: "Avoirs", DE: "Devis" };
+const DEF = {
+  societe: { raisonSociale: "EURL STLS", formeJuridique: "EURL", capital: "", siren: "", siret: "", tvaIntra: "", rcs: "", ape: "", adresse1: "", adresse2: "", cp: "", ville: "", tel: "", email: "", site: "", banque: "", iban: "", bic: "", logo: "" },
+  mentions: {
+    conditionsDefaut: "reception", modeDefaut: "virement",
+    penalites: "En cas de retard de paiement, pénalités au taux de trois fois le taux d'intérêt légal, exigibles sans rappel.",
+    indemnite: 40, escompte: "Pas d'escompte pour paiement anticipé.", tvaSurDebits: false, mentionLibre: ""
+  },
+  numerotation: {
+    FA: { prefixe: "FA", chiffres: 5, annuel: true, prochain: 1, confirme: false, verrouille: false },
+    AV: { prefixe: "AV", chiffres: 5, annuel: true, prochain: 1, confirme: false, verrouille: false },
+    DE: { prefixe: "DE", chiffres: 5, annuel: true, prochain: 1, confirme: false, verrouille: false }
+  },
+  compta: {
+    journalVentes: "VE", journalBanque: "BP", compteBanque: "5121", prefixeClient: "411",
+    tva: { "20": "4457111", "10": "4457112", "5.5": "4457113", "0": "" },
+    comptesVente: [
+      { compte: "7061", libelle: "Livraisons" }, { compte: "7062", libelle: "Stockage" }, { compte: "7063", libelle: "Emportés / réception SAV" },
+      { compte: "7064", libelle: "Enlèvements / ramasses" }, { compte: "7065", libelle: "Montage / installation" }, { compte: "7068", libelle: "Autres prestations" },
+      { compte: "707", libelle: "Ventes de marchandises (MMP-83)" }
+    ]
+  }
+};
+const fusion = (d, v) => { const o = JSON.parse(JSON.stringify(d)); if(!v) return o; Object.keys(v).forEach(k => { o[k] = (o[k] && typeof o[k] === "object" && !Array.isArray(o[k]) && v[k] && typeof v[k] === "object" && !Array.isArray(v[k])) ? fusion(o[k], v[k]) : v[k]; }); return o; };
+
+/* ---------- état ---------- */
+const S = { me: null, compte: null, admin: false, agences: [], agence: "", params: fusion(DEF, null), paramsMaj: null, clients: [], facClients: {}, articles: [], vue: "societe", selClient: "", selArticle: null, filtre: "" };
+let ecoutes = [];
+try{ const v = localStorage.getItem("stls-fact-vue"); if(v) S.vue = v; }catch(e){}
+
+function bandeau(){
+  const p = S.params, m = [];
+  if(!S.admin) m.push('<div class="alerte">Consultation seule : seul un administrateur modifie les réglages de facturation.</div>');
+  if(!p.societe.siren || !p.societe.tvaIntra || !p.societe.iban) m.push('<div class="alerte">À compléter dans <b>Société et mentions</b> : ' + [!p.societe.siren && "SIREN", !p.societe.tvaIntra && "n° de TVA", !p.societe.iban && "IBAN"].filter(Boolean).join(", ") + ".</div>");
+  if(!p.numerotation.FA.confirme) m.push('<div class="alerte">Numérotation des factures à confirmer (<b>Numérotation</b>) : indique le numéro de départ qui suit ta dernière facture EBP. Sans confirmation, il te sera demandé à l\'édition de la première facture.</div>');
+  $("#bandeau").innerHTML = m.join("");
+}
+function tuiles(){
+  document.querySelectorAll("#tuiles .tuile").forEach(b => b.classList.toggle("active", b.dataset.vue === S.vue));
+  $("#nb-clients").textContent = S.clients.length ? S.clients.length : "";
+  $("#nb-articles").textContent = S.articles.length ? S.articles.length : "";
+}
+function render(){
+  bandeau(); tuiles();
+  const v = { societe: vueSociete, numeros: vueNumeros, compta: vueCompta, clients: vueClients, catalogue: vueCatalogue }[S.vue] || vueSociete;
+  $("#vue").innerHTML = v();
+  if(!S.admin) document.querySelectorAll("#vue [data-admin]").forEach(e => { e.disabled = true; });
+}
+const maj = () => S.paramsMaj ? '<p class="hint">Dernière modification : ' + esc(new Date(S.paramsMaj.le).toLocaleString("fr-FR")) + ' par ' + esc(S.paramsMaj.par || "?") + '</p>' : "";
+const F = (id, lib, val, o) => { o = o || {}; return '<div class="field"' + (o.large ? ' style="grid-column:1/-1;"' : "") + '><label for="' + id + '">' + esc(lib) + '</label>' +
+  (o.area ? '<textarea id="' + id + '" rows="' + (o.rows || 2) + '" data-admin>' + esc(val) + '</textarea>' : '<input id="' + id + '" value="' + esc(val) + '"' + (o.ph ? ' placeholder="' + esc(o.ph) + '"' : "") + (o.mode ? ' inputmode="' + o.mode + '"' : "") + ' data-admin>') + (o.aide ? '<div class="hint" style="margin:3px 0 0;">' + o.aide + '</div>' : "") + '</div>'; };
+const Sel = (id, lib, val, opts, o) => '<div class="field"><label for="' + id + '">' + esc(lib) + '</label><select id="' + id + '" data-admin>' + Object.keys(opts).map(k => '<option value="' + esc(k) + '"' + (k === val ? " selected" : "") + '>' + esc(opts[k]) + '</option>').join("") + '</select>' + (o && o.aide ? '<div class="hint" style="margin:3px 0 0;">' + o.aide + '</div>' : "") + '</div>';
+
+/* ---------- Société et mentions ---------- */
+function vueSociete(){
+  const s = S.params.societe, m = S.params.mentions;
+  return '<div class="card"><h2>🏢 Société</h2>' + maj() + '<div class="grid">' +
+    F("s-raisonSociale", "Raison sociale", s.raisonSociale) + F("s-formeJuridique", "Forme juridique", s.formeJuridique) + F("s-capital", "Capital (€)", s.capital, { mode: "decimal" }) +
+    F("s-siren", "SIREN", s.siren, { mode: "numeric", ph: "9 chiffres" }) + F("s-siret", "SIRET du siège", s.siret, { mode: "numeric", ph: "14 chiffres" }) + F("s-tvaIntra", "N° de TVA intracommunautaire", s.tvaIntra, { ph: "FR…", aide: "Calculé depuis le SIREN s'il est vide." }) +
+    F("s-rcs", "RCS", s.rcs, { ph: "RCS Draguignan …" }) + F("s-ape", "Code APE", s.ape) + '<span></span>' +
+    F("s-adresse1", "Adresse", s.adresse1) + F("s-adresse2", "Complément", s.adresse2) + '<span></span>' + F("s-cp", "Code postal", s.cp, { mode: "numeric" }) + F("s-ville", "Ville", s.ville) + '<span></span>' +
+    F("s-tel", "Téléphone", s.tel) + F("s-email", "E-mail de facturation", s.email) + F("s-site", "Site internet", s.site) +
+    '</div><h3>Banque (imprimée sur les factures)</h3><div class="grid">' + F("s-banque", "Banque", s.banque) + F("s-iban", "IBAN", s.iban) + F("s-bic", "BIC", s.bic) + '</div>' +
+    '<h3>Logo</h3><div class="row">' + (s.logo ? '<img src="' + esc(s.logo) + '" alt="Logo" style="max-height:60px;max-width:220px;border:1px solid var(--line);border-radius:6px;padding:4px;background:#fff;">' : '<span class="hint" style="margin:0;">Aucun logo.</span>') +
+    '<label class="btn" style="cursor:pointer;">Choisir une image<input type="file" id="s-logoFichier" accept="image/png,image/jpeg" hidden data-admin></label>' + (s.logo ? '<button class="btn danger" id="s-logoSuppr" data-admin>Retirer</button>' : "") + '</div>' +
+    '</div><div class="card"><h2>📜 Mentions et conditions de paiement</h2><div class="grid">' +
+    Sel("m-conditionsDefaut", "Conditions de paiement par défaut", m.conditionsDefaut, CONDITIONS) + Sel("m-modeDefaut", "Mode de règlement par défaut", m.modeDefaut, MODES) +
+    F("m-indemnite", "Indemnité forfaitaire de recouvrement (€)", fr(m.indemnite), { mode: "decimal", aide: "40 € minimum légal entre professionnels." }) +
+    F("m-penalites", "Pénalités de retard", m.penalites, { area: true, large: true }) + F("m-escompte", "Escompte", m.escompte, { large: true }) +
+    '<div class="field" style="grid-column:1/-1;"><label style="display:flex;gap:8px;align-items:center;font-weight:400;font-size:14px;color:var(--ink);"><input type="checkbox" id="m-tvaSurDebits" style="width:18px;height:18px;"' + (m.tvaSurDebits ? " checked" : "") + ' data-admin> Option pour le paiement de la TVA d\'après les débits (mention imprimée sur les factures)</label></div>' +
+    F("m-mentionLibre", "Mention libre en pied de facture", m.mentionLibre, { area: true, large: true }) +
+    '</div><div class="row" style="margin-top:12px;"><button class="btn primary" id="btnSociete" data-admin>Enregistrer</button></div><div class="msg" id="msgSociete"></div></div>';
+}
+function tvaDepuisSiren(siren){ const n = parseInt(siren, 10); if(!(n > 0) || String(siren).length !== 9) return ""; return "FR" + String((12 + 3 * (n % 97)) % 97).padStart(2, "0") + siren; }
+async function enregistrerSociete(){
+  const v = id => ($("#" + id) || {}).value || "";
+  const s = {}; Object.keys(DEF.societe).forEach(k => { if(k !== "logo") s[k] = v("s-" + k).trim(); });
+  s.siren = s.siren.replace(/\D/g, ""); s.siret = s.siret.replace(/\D/g, ""); s.iban = s.iban.replace(/\s/g, "").toUpperCase(); s.bic = s.bic.replace(/\s/g, "").toUpperCase(); s.tvaIntra = s.tvaIntra.replace(/\s/g, "").toUpperCase();
+  if(s.siren && s.siren.length !== 9) return msg("msgSociete", "Le SIREN doit compter 9 chiffres.");
+  if(s.siret && (s.siret.length !== 14 || (s.siren && s.siret.slice(0, 9) !== s.siren))) return msg("msgSociete", "Le SIRET doit compter 14 chiffres et commencer par le SIREN.");
+  if(!s.tvaIntra && s.siren) s.tvaIntra = tvaDepuisSiren(s.siren);
+  if(s.iban && !/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(s.iban)) return msg("msgSociete", "IBAN invalide.");
+  const ind = num(v("m-indemnite"));
+  if(!(ind >= 40)) return msg("msgSociete", "L'indemnité forfaitaire ne peut pas être inférieure à 40 €.");
+  const m = { conditionsDefaut: v("m-conditionsDefaut"), modeDefaut: v("m-modeDefaut"), penalites: v("m-penalites").trim(), indemnite: ind, escompte: v("m-escompte").trim(), tvaSurDebits: $("#m-tvaSurDebits").checked, mentionLibre: v("m-mentionLibre").trim() };
+  if(!m.penalites) return msg("msgSociete", "La mention des pénalités de retard est obligatoire.");
+  s.logo = S.params.societe.logo || "";
+  await sauverParams({ societe: s, mentions: m }, "msgSociete");
+}
+function lireLogo(f){
+  if(!f) return; if(f.size > 5e6) return toast("Image trop lourde (5 Mo au plus).");
+  const rd = new FileReader();
+  rd.onload = () => { const img = new Image(); img.onload = async () => {
+    const k = Math.min(1, 400 / img.width, 160 / img.height), c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+    const d = f.type === "image/png" ? c.toDataURL("image/png") : c.toDataURL("image/jpeg", .85);
+    if(d.length > 300000) return toast("Logo trop détaillé : choisis une image plus simple.");
+    await sauverParams({ societe: Object.assign({}, S.params.societe, { logo: d }) });
+  }; img.src = rd.result; };
+  rd.readAsDataURL(f);
+}
+
+/* ---------- Numérotation ---------- */
+function numeroApercu(t, n, annee){ const x = S.params.numerotation[t]; return x.prefixe + "-" + (x.annuel ? (annee || new Date().getFullYear()) + "-" : "") + String(n || x.prochain || 1).padStart(x.chiffres || 5, "0"); }
+function vueNumeros(){
+  const N = S.params.numerotation;
+  return '<div class="card"><h2>🔢 Numérotation légale</h2>' + maj() +
+    '<p class="hint">Les numéros se suivent sans trou et ne sont attribués qu\'au moment où un document est validé. Une facture validée ne se modifie plus : on la corrige par un avoir. Le numéro de départ reste modifiable tant qu\'aucun document du type n\'a été émis ; ensuite il est verrouillé.</p>' +
+    '<table><thead><tr><th>Document</th><th>Préfixe</th><th>Année dans le n°</th><th>Chiffres</th><th>Prochain numéro</th><th>Aperçu</th><th>État</th></tr></thead><tbody>' +
+    Object.keys(TYPES_NUM).map(t => { const x = N[t], lock = !!x.verrouille;
+      return '<tr><td><b>' + TYPES_NUM[t] + '</b></td>' +
+        '<td><input id="n-' + t + '-prefixe" value="' + esc(x.prefixe) + '" maxlength="6" style="width:70px;padding:6px;border:1px solid var(--line-strong);border-radius:7px;"' + (lock ? " disabled" : "") + ' data-admin></td>' +
+        '<td><input type="checkbox" id="n-' + t + '-annuel"' + (x.annuel ? " checked" : "") + (lock ? " disabled" : "") + ' data-admin> <span class="hint">repart à 1 chaque année</span></td>' +
+        '<td><input id="n-' + t + '-chiffres" value="' + esc(x.chiffres) + '" inputmode="numeric" style="width:50px;padding:6px;border:1px solid var(--line-strong);border-radius:7px;"' + (lock ? " disabled" : "") + ' data-admin></td>' +
+        '<td><input id="n-' + t + '-prochain" value="' + esc(x.prochain) + '" inputmode="numeric" style="width:90px;padding:6px;border:1px solid var(--line-strong);border-radius:7px;"' + (lock ? " disabled" : "") + ' data-admin></td>' +
+        '<td><span class="apercu" id="n-' + t + '-apercu">' + esc(numeroApercu(t)) + '</span></td>' +
+        '<td>' + (lock ? '<span class="badge b-off">🔒 verrouillé</span>' : (x.confirme ? '<span class="badge b-ok">confirmé</span>' : '<span class="badge b-warn">à confirmer</span>')) + '</td></tr>';
+    }).join("") + '</tbody></table>' +
+    '<div class="alerte" style="margin-top:12px;">Tu termines l\'année avec EBP : au moment de basculer, reporte ici le numéro qui suit ta dernière facture EBP (et ton dernier avoir), puis confirme. Si tu ne le fais pas maintenant, le TMS te le demandera à l\'édition de la première facture.</div>' +
+    '<div class="row"><button class="btn primary" id="btnNumeros" data-admin>Enregistrer et confirmer les numéros de départ</button></div><div class="msg" id="msgNumeros"></div></div>';
+}
+async function enregistrerNumeros(){
+  const N = JSON.parse(JSON.stringify(S.params.numerotation));
+  for(const t of Object.keys(TYPES_NUM)){
+    if(N[t].verrouille) continue;
+    const p = $("#n-" + t + "-prefixe").value.trim().toUpperCase(), ch = parseInt($("#n-" + t + "-chiffres").value, 10), pr = parseInt($("#n-" + t + "-prochain").value, 10);
+    if(!/^[A-Z0-9]{1,6}$/.test(p)) return msg("msgNumeros", TYPES_NUM[t] + " : préfixe de 1 à 6 lettres ou chiffres.");
+    if(!(ch >= 3 && ch <= 8)) return msg("msgNumeros", TYPES_NUM[t] + " : 3 à 8 chiffres.");
+    if(!(pr >= 1 && pr < Math.pow(10, ch))) return msg("msgNumeros", TYPES_NUM[t] + " : prochain numéro entre 1 et " + (Math.pow(10, ch) - 1) + ".");
+    Object.assign(N[t], { prefixe: p, chiffres: ch, prochain: pr, annuel: $("#n-" + t + "-annuel").checked, confirme: true });
+  }
+  const pre = Object.keys(TYPES_NUM).map(t => N[t].prefixe); if(new Set(pre).size !== pre.length) return msg("msgNumeros", "Chaque type de document doit avoir son propre préfixe.");
+  if(!confirm("Confirmer la numérotation ?\n\n" + Object.keys(TYPES_NUM).map(t => TYPES_NUM[t] + " : premier numéro " + numeroApercuAvec(N[t])).join("\n") + "\n\nElle sera verrouillée dès le premier document émis.")) return;
+  await sauverParams({ numerotation: N }, "msgNumeros");
+}
+const numeroApercuAvec = x => x.prefixe + "-" + (x.annuel ? new Date().getFullYear() + "-" : "") + String(x.prochain).padStart(x.chiffres, "0");
+
+/* ---------- Comptes et TVA ---------- */
+function vueCompta(){
+  const c = S.params.compta;
+  return '<div class="card"><h2>📒 Comptes, journaux et TVA</h2>' + maj() +
+    '<p class="hint">Repris tels quels dans le fichier d\'import pour EBP Compta (journal des ventes : débit 411 client TTC, crédit TVA, crédit compte de vente HT).</p><div class="grid">' +
+    F("c-journalVentes", "Journal des ventes", c.journalVentes) + F("c-journalBanque", "Journal de banque", c.journalBanque) + F("c-compteBanque", "Compte de banque", c.compteBanque) +
+    F("c-prefixeClient", "Racine des comptes clients", c.prefixeClient, { aide: "Compte d'un client = racine + code client (ex. 411CL00145)." }) + '</div>' +
+    '<h3>TVA collectée par taux</h3><div class="grid">' + TAUX_TVA.map(t => F("c-tva-" + t.replace(".", "_"), "TVA " + fr(Number(t)) + " %", c.tva[t] || "", { ph: t === "0" ? "(pas de TVA)" : "" })).join("") + '</div>' +
+    '<h3>Sous-comptes de vente (analyses)</h3><p class="hint">Chaque article du catalogue est rattaché à l\'un de ces comptes. Ajoute une ligne vide pour créer un compte.</p>' +
+    '<table><thead><tr><th style="width:140px;">Compte</th><th>Libellé</th><th style="width:50px;"></th></tr></thead><tbody id="cv-lignes">' +
+    c.comptesVente.concat([{ compte: "", libelle: "" }]).map((x, i) => '<tr><td><input class="cv-compte" value="' + esc(x.compte) + '" inputmode="numeric" style="width:120px;padding:6px;border:1px solid var(--line-strong);border-radius:7px;" data-admin></td><td><input class="cv-libelle" value="' + esc(x.libelle) + '" style="width:100%;padding:6px;border:1px solid var(--line-strong);border-radius:7px;" data-admin></td><td>' + (x.compte ? '<button class="btn danger cv-suppr" data-i="' + i + '" style="padding:4px 9px;" data-admin title="Retirer">✕</button>' : "") + '</td></tr>').join("") +
+    '</tbody></table><div class="row" style="margin-top:12px;"><button class="btn primary" id="btnCompta" data-admin>Enregistrer</button></div><div class="msg" id="msgCompta"></div></div>';
+}
+async function enregistrerCompta(){
+  const v = id => (($("#" + id) || {}).value || "").trim();
+  const c = { journalVentes: v("c-journalVentes").toUpperCase(), journalBanque: v("c-journalBanque").toUpperCase(), compteBanque: v("c-compteBanque"), prefixeClient: v("c-prefixeClient"), tva: {}, comptesVente: [] };
+  if(!c.journalVentes || !c.journalBanque) return msg("msgCompta", "Codes de journaux obligatoires.");
+  if(!/^\d{3,10}$/.test(c.compteBanque)) return msg("msgCompta", "Compte de banque invalide.");
+  if(!/^4\d{2}/.test(c.prefixeClient)) return msg("msgCompta", "La racine des comptes clients commence par 4 (ex. 411).");
+  for(const t of TAUX_TVA){ const x = v("c-tva-" + t.replace(".", "_")); if(t !== "0" && !/^445\d{1,7}$/.test(x)) return msg("msgCompta", "Compte de TVA " + fr(Number(t)) + " % invalide (445…)."); c.tva[t] = x; }
+  const cs = [...document.querySelectorAll(".cv-compte")], ls = [...document.querySelectorAll(".cv-libelle")], vus = {};
+  for(let i = 0; i < cs.length; i++){
+    const co = cs[i].value.trim(), li = ls[i].value.trim(); if(!co && !li) continue;
+    if(!/^70\d{1,8}$/.test(co)) return msg("msgCompta", "Compte de vente « " + co + " » invalide : il commence par 70.");
+    if(vus[co]) return msg("msgCompta", "Compte " + co + " en double."); vus[co] = 1;
+    c.comptesVente.push({ compte: co, libelle: li || co });
+  }
+  if(!c.comptesVente.length) return msg("msgCompta", "Au moins un compte de vente.");
+  const utilises = S.articles.filter(a => !vus[a.compte]).map(a => a.code);
+  if(utilises.length) return msg("msgCompta", "Compte retiré encore utilisé par : " + utilises.slice(0, 8).join(", ") + ". Change d'abord ces articles.");
+  await sauverParams({ compta: c }, "msgCompta");
+}
+
+/* ---------- Clients ---------- */
+const compteClient = c => (S.params.compta.prefixeClient || "411") + c.code;
+function facDe(code){ return S.facClients[S.agence + "_" + code] || null; }
+function vueClients(){
+  const q = S.filtre.toLowerCase();
+  const l = S.clients.filter(c => !q || (c.nom + " " + c.code).toLowerCase().includes(q));
+  const sel = S.clients.find(c => c.code === S.selClient);
+  return '<div class="card"><h2>👥 Clients de l\'agence ' + esc(S.agence) + '</h2>' +
+    '<p class="hint">Même liste que les clients du TMS (donneurs d\'ordre). On règle ici ce qui sert à les facturer ; le reste de la fiche se modifie dans Gestion Dépôt.</p>' +
+    '<div class="field" style="max-width:360px;"><input id="filtreClients" placeholder="Rechercher un client…" value="' + esc(S.filtre) + '"></div>' +
+    (sel ? ficheClient(sel) : "") +
+    '<table><thead><tr><th>Client</th><th>Compte</th><th>Paiement</th><th>SIREN</th><th>E-mail de facturation</th></tr></thead><tbody>' +
+    l.map(c => { const f = facDe(c.code) || {}, siren = f.siren || sirenDe(c);
+      return '<tr class="clic" data-client="' + esc(c.code) + '"' + (c.code === S.selClient ? ' style="background:var(--accent-light);"' : "") + '><td><b>' + esc(c.nom) + '</b><br><span class="hint" style="margin:0;">' + esc(c.code) + '</span></td><td>' + esc(f.compte || compteClient(c)) + '</td>' +
+        '<td>' + esc(CONDITIONS[f.conditions || S.params.mentions.conditionsDefaut] || "") + '<br><span class="hint" style="margin:0;">' + esc(MODES[f.mode || S.params.mentions.modeDefaut] || "") + '</span></td>' +
+        '<td>' + (siren ? esc(siren) : '<span class="badge b-warn">manquant</span>') + '</td><td>' + (f.emailFacturation || c.email ? esc(f.emailFacturation || c.email) : '<span class="badge b-warn">manquant</span>') + '</td></tr>'; }).join("") +
+    (l.length ? "" : '<tr><td colspan="5" class="hint">Aucun client.</td></tr>') + '</tbody></table></div>';
+}
+const sirenDe = c => { const s = String(c.siren || c.siret || "").replace(/\D/g, ""); return s.length >= 9 ? s.slice(0, 9) : ""; };
+function ficheClient(c){
+  const f = facDe(c.code) || {}, m = S.params.mentions, per = { comptant: "Comptant (au BL)", hebdomadaire: "Hebdomadaire", quinzaine: "Quinzaine", mensuel: "Mensuelle" }[c.periodiciteFacturation || "mensuel"];
+  const fa = f.adresseFacturation || {};
+  return '<div class="card" style="border:2px solid var(--accent);"><h2>' + esc(c.nom) + ' <span class="hint">(' + esc(c.code) + ')</span></h2>' +
+    (f.majLe ? '<p class="hint">Modifié le ' + esc(new Date(f.majLe).toLocaleString("fr-FR")) + ' par ' + esc(f.majPar || "?") + '</p>' : "") + '<div class="grid">' +
+    F("fc-compte", "Compte client", f.compte || compteClient(c), { aide: "Proposé : " + esc(compteClient(c)) }) +
+    Sel("fc-conditions", "Conditions de paiement", f.conditions || m.conditionsDefaut, CONDITIONS) + Sel("fc-mode", "Mode de règlement", f.mode || m.modeDefaut, MODES) +
+    F("fc-emailFacturation", "E-mail(s) de facturation", f.emailFacturation || c.email || "", { ph: "compta@client.fr ; autre@client.fr", aide: "Plusieurs adresses séparées par « ; »." }) +
+    F("fc-siren", "SIREN (mention obligatoire 2027)", f.siren || sirenDe(c), { mode: "numeric" }) + F("fc-tvaIntra", "N° de TVA intracommunautaire", f.tvaIntra || c.tva || "", { ph: "calculé depuis le SIREN si vide" }) +
+    '<div class="field"><label>Périodicité de facturation</label><input value="' + esc(per) + '" disabled><div class="hint" style="margin:3px 0 0;">Réglée dans la fiche client de Gestion Dépôt.</div></div>' +
+    '</div><h3>Adresse de facturation (si différente de celle du client)</h3><div class="grid">' +
+    F("fc-fa-adresse1", "Adresse", fa.adresse1 || "", { ph: esc(c.adresse1 || "") }) + F("fc-fa-cp", "Code postal", fa.cp || "", { ph: esc(c.cp || ""), mode: "numeric" }) + F("fc-fa-ville", "Ville", fa.ville || "", { ph: esc(c.ville || "") }) +
+    '</div><div class="row" style="margin-top:12px;"><button class="btn primary" id="btnClient" data-admin>Enregistrer</button><button class="btn" id="btnClientFermer">Fermer</button></div><div class="msg" id="msgClient"></div></div>';
+}
+async function enregistrerClient(){
+  const c = S.clients.find(x => x.code === S.selClient); if(!c) return;
+  const v = id => (($("#" + id) || {}).value || "").trim();
+  const d = { agence: S.agence, code: c.code, nom: c.nom, compte: v("fc-compte"), conditions: v("fc-conditions"), mode: v("fc-mode"), emailFacturation: v("fc-emailFacturation"), siren: v("fc-siren").replace(/\D/g, ""), tvaIntra: v("fc-tvaIntra").replace(/\s/g, "").toUpperCase(),
+    adresseFacturation: { adresse1: v("fc-fa-adresse1"), cp: v("fc-fa-cp"), ville: v("fc-fa-ville") } };
+  if(!/^4\d{2}[A-Z0-9]{1,15}$/i.test(d.compte)) return msg("msgClient", "Compte client invalide (ex. 411CL00145).");
+  if(d.siren && d.siren.length !== 9) return msg("msgClient", "Le SIREN doit compter 9 chiffres.");
+  if(!d.tvaIntra && d.siren) d.tvaIntra = tvaDepuisSiren(d.siren);
+  const mails = d.emailFacturation.split(/[;,]/).map(x => x.trim()).filter(Boolean);
+  if(mails.some(x => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))) return msg("msgClient", "Une adresse e-mail est invalide.");
+  d.emailFacturation = mails.join(" ; ");
+  if(!d.adresseFacturation.adresse1 && !d.adresseFacturation.cp && !d.adresseFacturation.ville) delete d.adresseFacturation;
+  else if(!d.adresseFacturation.adresse1 || !/^\d{5}$/.test(d.adresseFacturation.cp) || !d.adresseFacturation.ville) return msg("msgClient", "Adresse de facturation incomplète (adresse, code postal à 5 chiffres, ville).");
+  d.majLe = new Date().toISOString(); d.majPar = qui();
+  try{ await setDoc(doc(db, "stls_facturation_clients", S.agence + "_" + c.code), d); msg("msgClient", "✓ Enregistré.", true); toast("Fiche de facturation enregistrée"); }
+  catch(e){ console.error(e); msg("msgClient", "Enregistrement refusé (" + (e.code || "erreur") + ")" + (e.code === "permission-denied" ? " : publie les règles Firestore v38." : "")); }
+}
+
+/* ---------- Catalogue ---------- */
+const TYPES_ART = { prestation: "Prestation", marchandise: "Marchandise (stock MMP-83)" };
+function vueCatalogue(){
+  const a = S.selArticle, cv = S.params.compta.comptesVente, libCompte = co => { const x = cv.find(y => y.compte === co); return x ? x.compte + " – " + x.libelle : co + " (compte retiré)"; };
+  return '<div class="card"><h2>📦 Catalogue des articles et prestations</h2><p class="hint">Les lignes de facture reprendront ces articles : libellé, prix HT, taux de TVA et compte de vente (pour l\'export EBP et les analyses).</p>' +
+    '<div class="row" style="margin-bottom:10px;"><button class="btn primary" id="btnNouvelArticle" data-admin>+ Nouvel article</button></div>' +
+    (a ? ficheArticle(a) : "") +
+    '<table><thead><tr><th>Code</th><th>Libellé</th><th>Type</th><th>Prix HT</th><th>TVA</th><th>Compte</th><th></th></tr></thead><tbody>' +
+    S.articles.map(x => '<tr class="clic" data-article="' + esc(x.code) + '"' + (x.actif === false ? ' style="opacity:.55;"' : "") + '><td><b>' + esc(x.code) + '</b></td><td>' + esc(x.libelle) + (x.unite ? ' <span class="hint">/ ' + esc(x.unite) + '</span>' : "") + '</td><td>' + esc(TYPES_ART[x.type] || "") + '</td><td>' + (typeof x.prixHT === "number" ? eur(x.prixHT) : '<span class="hint">variable</span>') + '</td><td>' + fr(Number(x.tva)) + ' %</td><td>' + esc(libCompte(x.compte)) + '</td><td>' + (x.actif === false ? '<span class="badge b-off">inactif</span>' : "") + '</td></tr>').join("") +
+    (S.articles.length ? "" : '<tr><td colspan="7" class="hint">Aucun article. Commence par les prestations que tu factures le plus (livraison, stockage, montage…).</td></tr>') + '</tbody></table></div>';
+}
+function ficheArticle(a){
+  const cv = {}; S.params.compta.comptesVente.forEach(x => { cv[x.compte] = x.compte + " – " + x.libelle; });
+  const neuf = !a.code;
+  return '<div class="card" style="border:2px solid var(--accent);"><h2>' + (neuf ? "Nouvel article" : "Article " + esc(a.code)) + '</h2><div class="grid">' +
+    '<div class="field"><label for="ar-code">Code</label><input id="ar-code" value="' + esc(a.code || "") + '" maxlength="20"' + (neuf ? "" : " disabled") + ' data-admin placeholder="LIV-CUI"><div class="hint" style="margin:3px 0 0;">Lettres, chiffres, tirets ; non modifiable ensuite.</div></div>' +
+    F("ar-libelle", "Libellé", a.libelle || "") + F("ar-unite", "Unité", a.unite || "", { ph: "forfait, kg, semaine, pièce…" }) +
+    Sel("ar-type", "Type", a.type || "prestation", TYPES_ART) + F("ar-prixHT", "Prix HT (€)", typeof a.prixHT === "number" ? fr(a.prixHT) : "", { mode: "decimal", aide: "Vide = prix saisi ou calculé à chaque facture (tarif du client)." }) +
+    Sel("ar-tva", "Taux de TVA", String(a.tva != null ? a.tva : "20"), { "20": "20 %", "10": "10 %", "5.5": "5,5 %", "0": "0 % (exonéré)" }) +
+    Sel("ar-compte", "Compte de vente", a.compte || (a.type === "marchandise" ? "707" : S.params.compta.comptesVente[0].compte), cv) +
+    '<div class="field"><label style="display:flex;gap:8px;align-items:center;font-weight:400;font-size:14px;color:var(--ink);margin-top:24px;"><input type="checkbox" id="ar-actif" style="width:18px;height:18px;"' + (a.actif === false ? "" : " checked") + ' data-admin> Actif (proposé sur les factures)</label></div>' +
+    '</div><div class="row" style="margin-top:12px;"><button class="btn primary" id="btnArticle" data-admin>Enregistrer</button><button class="btn" id="btnArticleFermer">Fermer</button>' + (neuf ? "" : '<button class="btn danger" id="btnArticleSuppr" data-admin>Supprimer</button>') + '</div><div class="msg" id="msgArticle"></div></div>';
+}
+async function enregistrerArticle(){
+  const v = id => (($("#" + id) || {}).value || "").trim(), neuf = !S.selArticle.code;
+  const code = neuf ? v("ar-code").toUpperCase() : S.selArticle.code;
+  if(!/^[A-Z0-9][A-Z0-9\-]{0,19}$/.test(code)) return msg("msgArticle", "Code invalide (lettres, chiffres, tirets).");
+  if(neuf && S.articles.some(x => x.code === code)) return msg("msgArticle", "Ce code existe déjà.");
+  const a = { code, libelle: v("ar-libelle"), unite: v("ar-unite"), type: v("ar-type"), tva: v("ar-tva"), compte: v("ar-compte"), actif: $("#ar-actif").checked };
+  if(!a.libelle) return msg("msgArticle", "Libellé obligatoire.");
+  const p = v("ar-prixHT"); if(p !== ""){ const n = num(p); if(!(n >= 0) || Math.abs(Math.round(n * 100) - n * 100) > 1e-6) return msg("msgArticle", "Prix HT invalide (2 décimales au plus)."); a.prixHT = Math.round(n * 100) / 100; }
+  if(a.type === "marchandise" && !/^707/.test(a.compte)) return msg("msgArticle", "Une marchandise se vend sur un compte 707.");
+  a.majLe = new Date().toISOString(); a.majPar = qui();
+  try{ await setDoc(doc(db, "stls_facturation_articles", code), a); S.selArticle = null; render(); toast("Article " + code + " enregistré"); }
+  catch(e){ console.error(e); msg("msgArticle", "Enregistrement refusé (" + (e.code || "erreur") + ")" + (e.code === "permission-denied" ? " : publie les règles Firestore v38." : "")); }
+}
+async function supprimerArticle(){
+  const a = S.selArticle; if(!a || !a.code) return;
+  if(!confirm("Supprimer l'article " + a.code + " ?\nPour un article déjà facturé, préfère « inactif » (il restera lisible sur les anciennes factures).")) return;
+  try{ await deleteDoc(doc(db, "stls_facturation_articles", a.code)); S.selArticle = null; render(); toast("Article supprimé"); } catch(e){ msg("msgArticle", "Suppression refusée (" + (e.code || "erreur") + ")"); }
+}
+
+/* ---------- enregistrement des paramètres ---------- */
+const qui = () => (S.compte && (S.compte.name || S.compte.email)) || (S.me && S.me.email) || "";
+function msg(id, t, ok){ const e = $("#" + id); if(e){ e.textContent = t; e.className = "msg " + (ok ? "ok" : "err"); } return false; }
+async function sauverParams(patch, idMsg){
+  const p = Object.assign(JSON.parse(JSON.stringify(S.params)), patch, { majLe: new Date().toISOString(), majPar: qui() });
+  try{ await setDoc(doc(db, "stls_facturation", "parametres"), p); S.params = fusion(DEF, p); S.paramsMaj = { le: p.majLe, par: p.majPar }; render(); if(idMsg) msg(idMsg, "✓ Enregistré.", true); toast("Réglages enregistrés"); }
+  catch(e){ console.error(e); if(idMsg) msg(idMsg, "Enregistrement refusé (" + (e.code || "erreur") + ")" + (e.code === "permission-denied" ? " : publie les règles Firestore v38." : "")); else toast("Enregistrement refusé (" + (e.code || "erreur") + ")"); }
+}
+
+/* ---------- événements ---------- */
+$("#tuiles").addEventListener("click", ev => { const b = ev.target.closest(".tuile"); if(!b) return; S.vue = b.dataset.vue; try{ localStorage.setItem("stls-fact-vue", S.vue); }catch(e){} render(); });
+$("#vue").addEventListener("click", ev => {
+  const t = ev.target, id = t.id;
+  if(id === "btnSociete") return enregistrerSociete();
+  if(id === "s-logoSuppr") return sauverParams({ societe: Object.assign({}, S.params.societe, { logo: "" }) });
+  if(id === "btnNumeros") return enregistrerNumeros();
+  if(id === "btnCompta") return enregistrerCompta();
+  if(t.classList.contains("cv-suppr")){ t.closest("tr").remove(); return; }
+  if(id === "btnClient") return enregistrerClient();
+  if(id === "btnClientFermer"){ S.selClient = ""; return render(); }
+  if(id === "btnNouvelArticle"){ S.selArticle = { type: "prestation", tva: "20" }; return render(); }
+  if(id === "btnArticle") return enregistrerArticle();
+  if(id === "btnArticleFermer"){ S.selArticle = null; return render(); }
+  if(id === "btnArticleSuppr") return supprimerArticle();
+  const tr = t.closest("tr.clic"); if(!tr) return;
+  if(tr.dataset.client){ S.selClient = tr.dataset.client; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  if(tr.dataset.article){ S.selArticle = JSON.parse(JSON.stringify(S.articles.find(x => x.code === tr.dataset.article))); render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+});
+$("#vue").addEventListener("input", ev => {
+  const t = ev.target;
+  if(t.id === "filtreClients"){ S.filtre = t.value; const pos = t.selectionStart; render(); const f = $("#filtreClients"); f.focus(); f.setSelectionRange(pos, pos); return; }
+  const m = t.id && t.id.match(/^n-(FA|AV|DE)-/);
+  if(m){ const k = m[1], x = { prefixe: ($("#n-" + k + "-prefixe").value || "").toUpperCase(), annuel: $("#n-" + k + "-annuel").checked, chiffres: parseInt($("#n-" + k + "-chiffres").value, 10) || 5, prochain: parseInt($("#n-" + k + "-prochain").value, 10) || 1 }; $("#n-" + k + "-apercu").textContent = numeroApercuAvec(x); }
+});
+$("#vue").addEventListener("change", ev => {
+  if(ev.target.id === "s-logoFichier") lireLogo(ev.target.files[0]);
+  if(/^n-(FA|AV|DE)-annuel$/.test(ev.target.id)) ev.target.dispatchEvent(new Event("input", { bubbles: true }));
+  if(ev.target.id === "ar-type"){ const c = $("#ar-compte"); if(ev.target.value === "marchandise" && [...c.options].some(o => o.value === "707")) c.value = "707"; }
+});
+$("#agence").addEventListener("change", ev => { S.agence = ev.target.value; S.selClient = ""; try{ localStorage.setItem("stls-fact-agence", S.agence); }catch(e){} ecouterAgence(); });
+
+/* ---------- connexion et données ---------- */
+function couper(){ ecoutes.forEach(u => { try{ u(); }catch(e){} }); ecoutes = []; }
+let ecouteAgence = [];
+function ecouterAgence(){
+  ecouteAgence.forEach(u => { try{ u(); }catch(e){} }); ecouteAgence = [];
+  if(!S.agence) return;
+  ecouteAgence.push(onSnapshot(doc(db, "stls_depot", "agency_" + S.agence), s => {
+    S.clients = ((s.exists() && s.data().clients) || []).filter(c => c && c.code && c.actif !== false).map(c => Object.assign({}, c, { nom: c.nom || c.nomEntreprise || c.code })).sort((a, b) => a.nom.localeCompare(b.nom, "fr")); render();
+  }, e => { console.error(e); S.clients = []; render(); toast("Clients de l'agence illisibles (" + (e.code || "erreur") + ")"); }));
+  ecouteAgence.push(onSnapshot(query(collection(db, "stls_facturation_clients"), where("agence", "==", S.agence)), s => {
+    S.facClients = {}; s.docs.forEach(d => { S.facClients[d.id] = d.data(); }); render();
+  }, e => { console.error(e); if(e.code === "permission-denied") toast("Accès refusé : publie les règles Firestore v38.", 7000); }));
+}
+async function demarrer(user){
+  let g;
+  try{ const s = await getDoc(doc(db, "stls_depot", "global")); g = s.exists() ? s.data() : {}; }
+  catch(e){ $("#vue").innerHTML = '<div class="alerte err">Base inaccessible (' + esc(e.code || "erreur") + ').</div>'; return; }
+  const acc = ((g.globalSecurity || {}).accounts || {})[user.uid];
+  if(!acc){ $("#vue").innerHTML = '<div class="alerte err">Ce compte n\'est pas un compte du TMS.</div>'; return; }
+  S.compte = acc; S.admin = !!acc.isAdmin;
+  if(!S.admin && acc.role !== "manager"){ $("#tuiles").hidden = true; $("#vue").innerHTML = '<div class="alerte err">La facturation est réservée aux administrateurs et aux managers.</div>'; return; }
+  S.agences = (g.agenciesList || []).map(a => typeof a === "string" ? { code: a, name: a } : a).filter(a => a && a.code);
+  if(!S.admin && acc.agencyCode) S.agences = S.agences.filter(a => a.code === acc.agencyCode);
+  let pref = ""; try{ pref = localStorage.getItem("stls-fact-agence") || ""; }catch(e){}
+  S.agence = (S.agences.find(a => a.code === pref) || S.agences.find(a => a.code === acc.agencyCode) || S.agences[0] || {}).code || "";
+  $("#agence").innerHTML = S.agences.map(a => '<option value="' + esc(a.code) + '"' + (a.code === S.agence ? " selected" : "") + '>' + esc(a.code + (a.name && a.name !== a.code ? " – " + a.name : "")) + '</option>').join("");
+  ecoutes.push(onSnapshot(doc(db, "stls_facturation", "parametres"), s => {
+    const d = s.exists() ? s.data() : null; S.params = fusion(DEF, d); S.paramsMaj = d && d.majLe ? { le: d.majLe, par: d.majPar } : null;
+    if(!document.activeElement || !document.activeElement.closest || !document.activeElement.closest("#vue")) render();
+  }, e => { console.error(e); if(e.code === "permission-denied") toast("Accès refusé : publie les règles Firestore v38.", 7000); render(); }));
+  ecoutes.push(onSnapshot(collection(db, "stls_facturation_articles"), s => {
+    S.articles = s.docs.map(d => d.data()).sort((a, b) => String(a.code).localeCompare(String(b.code))); if(!S.selArticle) render();
+  }, e => console.error(e)));
+  ecouterAgence(); render();
+}
+const errMsg = c => ({ "auth/invalid-credential": "E-mail ou mot de passe incorrect.", "auth/wrong-password": "E-mail ou mot de passe incorrect.", "auth/user-not-found": "Aucun compte avec cet e-mail.", "auth/too-many-requests": "Trop d'essais : réessaie dans quelques minutes." }[c] || "Connexion impossible (" + c + ").");
+async function login(){ $("#lg-err").textContent = ""; try{ await signInWithEmailAndPassword(auth, $("#lg-email").value.trim(), $("#lg-pass").value); }catch(e){ $("#lg-err").textContent = errMsg(e.code); } }
+$("#lg-btn").onclick = login; $("#lg-pass").addEventListener("keydown", e => { if(e.key === "Enter") login(); });
+$("#logout").onclick = () => signOut(auth);
+$("#ver").textContent = "v" + VERSION;
+onAuthStateChanged(auth, user => {
+  couper(); ecouteAgence.forEach(u => { try{ u(); }catch(e){} }); ecouteAgence = [];
+  S.me = user;
+  if(!user){ $("#login").hidden = false; $("#app").hidden = true; return; }
+  $("#login").hidden = true; $("#app").hidden = false; $("#who").textContent = user.email; demarrer(user);
+});
+window.__fact = { S, render, numeroApercu, tvaDepuisSiren, fusion };   // tests
+</script>
+</body>
+</html>
