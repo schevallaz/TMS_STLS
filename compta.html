@@ -72,6 +72,7 @@ tr.clic{cursor:pointer;} tr.clic:hover td{background:#fafaf6;}
   </header>
   <div id="bandeau"></div>
   <div class="tuiles" id="tuiles">
+    <button class="tuile" data-vue="situation"><span class="ic">📈</span><span class="tt">Situation</span><span class="st">Trésorerie, CA, charges, résultat, TVA</span></button>
     <button class="tuile" data-vue="depot"><span class="ic">📥</span><span class="tt">Déposer des factures</span><span class="nb" id="nb-verif"></span><span class="st">PDF fournisseurs : lecture, contrôle, archive</span></button>
     <button class="tuile" data-vue="registre"><span class="ic">🗂️</span><span class="tt">Archive par mois</span><span class="st">Factures fournisseurs validées, ZIP du mois</span></button>
     <button class="tuile" data-vue="fournisseurs"><span class="ic">🏭</span><span class="tt">Fournisseurs</span><span class="nb" id="nb-four"></span><span class="st">Compte 401, charge et TVA par défaut</span></button>
@@ -94,7 +95,7 @@ tr.clic{cursor:pointer;} tr.clic:hover td{background:#fafaf6;}
    TVA déductible), stls_achats_compteur/AC (numérotation), stls_compta_exports (trace des exports, partagée avec les ventes).
    Accès : managers et administrateurs ; export EBP et réglages : administrateur. Règles Firestore v44, Storage v5.
    ============================================================ */
-const VERSION = "1.1 (banque)";
+const VERSION = "1.2 (situation)";
 const firebaseConfig = {
   apiKey: "AIzaSyDEOdOoZyWmKZyDDe6c83TBBiMQUF5z1Qk",
   authDomain: "gestion-depot-de9a4.firebaseapp.com",
@@ -127,7 +128,7 @@ function msg(id, t, ok){ const e = $("#" + id); if(e){ e.textContent = t; e.clas
 const MODES = { prelevement: "Prélèvement", virement: "Virement", cb: "Carte bancaire", cheque: "Chèque", especes: "Espèces", lcr: "LCR" };
 const TAUX = ["20", "10", "5.5", "2.1", "0"];
 const DEF = {
-  journalAchats: "AC", compteFournisseursDivers: "4011",
+  journalAchats: "AC", compteFournisseursDivers: "4011", exerciceDebut: "01-01",
   tvaDeductible: { "20": "445661", "10": "445662", "5.5": "445663", "2.1": "445664", "0": "" },
   comptesCharges: [
     ["604", "Sous-traitance (pose MMP-83)"], ["607", "Achats de marchandises (MMP-83)"], ["6061", "Fournitures non stockables"], ["60612", "Eau"],
@@ -154,7 +155,7 @@ const FOURNISSEURS_DEPART = [
 const fusion = (d, v) => { const o = JSON.parse(JSON.stringify(d)); if(!v) return o; Object.keys(v).forEach(k => { o[k] = (o[k] && typeof o[k] === "object" && !Array.isArray(o[k]) && v[k] && typeof v[k] === "object" && !Array.isArray(v[k])) ? fusion(o[k], v[k]) : v[k]; }); return o; };
 
 /* ---------- état ---------- */
-const S = { me: null, compte: null, admin: false, params: fusion(DEF, null), paramsVentes: null, achats: [], fournisseurs: [], exports: [], vue: "depot", sel: "", mois: "", fFiltre: "", selFour: null, eDu: "", eAu: "", eNouv: true, traitement: null, banque: null, lignesBanque: [], reglesBanque: [], clientsTous: [], reglementsVentes: [], paramsVentes: null, selBq: "", bMois: "", bFiltre: "tout", bDu: "", bAu: "", bNouv: true };
+const S = { me: null, compte: null, admin: false, params: fusion(DEF, null), paramsVentes: null, achats: [], fournisseurs: [], exports: [], vue: "situation", sel: "", mois: "", fFiltre: "", selFour: null, eDu: "", eAu: "", eNouv: true, traitement: null, banque: null, lignesBanque: [], reglesBanque: [], clientsTous: [], reglementsVentes: [], paramsVentes: null, facturesVentes: [], tickets: [], sMode: "mois", sMois: "", sDu: "", sAu: "", sEstimCA: true, sSansFacture: true, selBq: "", bMois: "", bFiltre: "tout", bDu: "", bAu: "", bNouv: true };
 const fichiersLocaux = {};   // id → { url, type } pour l'aperçu des dépôts de cette session
 let ecoutes = [];
 try{ const v = localStorage.getItem("stls-compta-vue"); if(v) S.vue = v; }catch(e){}
@@ -215,7 +216,7 @@ function analyser(texte){
   const r = { lus: {}, alertes: [] };
   // fournisseur : mots-clés des fiches fournisseurs (le plus long l'emporte), sinon une ligne d'en-tête
   let best = null, lg = 0;
-  S.fournisseurs.forEach(f => { [f.nom].concat(String(f.motsCles || "").split(";")).map(x => norm(x).trim()).filter(x => x.length >= 3).forEach(k => { if(plat.includes(k) && k.length > lg){ best = f; lg = k.length; } }); });
+  S.fournisseurs.forEach(f => { [f.nom].concat(String(f.motsCles || "").split(";")).map(x => norm(x).trim()).filter(x => x.length >= 3).forEach(k => { if(k.length > lg && new RegExp("(^|[^a-z0-9])" + k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "($|[^a-z0-9])").test(plat)){ best = f; lg = k.length; } }); });
   if(best){ r.fournisseurCode = best.code; r.lus.fournisseur = true; }
   else { const l = lignes.slice(0, 12).find(x => /[a-z]{3}/i.test(x) && !/stls|ma maison plaisir|facture|invoice|date|page|^n[°o]/i.test(norm(x)) && x.length <= 60); if(l){ r.fournisseurNom = l.replace(/[|:;]+$/, "").trim(); r.alertes.push("Fournisseur inconnu : choisis-le ou crée sa fiche."); } }
   const mn = plat.match(/n[°o]\s*(?:de\s*)?facture\s*[:.#]?\s*([a-z0-9][a-z0-9\-\/_.]{2,})/i) || plat.match(/facture\s*(?:n[°o]|num(?:ero)?|no\.?|#)\s*[:.]?\s*([a-z0-9][a-z0-9\-\/_.]{2,})/i) || plat.match(/(?:facture|invoice)\s*[:.]?\s*([a-z]{0,4}\d[a-z0-9\-\/_.]{2,})/i);
@@ -260,7 +261,7 @@ function tuiles(){
 }
 function render(){
   bandeau(); tuiles();
-  const v = { depot: vueDepot, registre: vueRegistre, fournisseurs: vueFournisseurs, ecritures: vueEcritures, reglages: vueReglages, banque: vueBanque, reglagesBanque: vueReglagesBanque }[S.vue] || vueDepot;
+  const v = { situation: vueSituation, depot: vueDepot, registre: vueRegistre, fournisseurs: vueFournisseurs, ecritures: vueEcritures, reglages: vueReglages, banque: vueBanque, reglagesBanque: vueReglagesBanque }[S.vue] || vueSituation;
   $("#vue").innerHTML = v();
   if(!S.admin) document.querySelectorAll("#vue [data-admin]").forEach(e => { e.disabled = true; });
 }
@@ -455,13 +456,15 @@ function vueReglages(){
   return '<div class="card"><h2>⚙️ Comptes de charges et TVA déductible</h2><p class="hint">Les mêmes comptes que dans EBP Compta. Ajoute une ligne vide pour créer un compte.</p><div class="grid">' +
     '<div class="field"><label for="p-journal">Journal des achats</label><input id="p-journal" value="' + esc(p.journalAchats) + '" data-admin></div>' +
     '<div class="field"><label for="p-divers">Compte fournisseurs divers</label><input id="p-divers" value="' + esc(p.compteFournisseursDivers) + '" data-admin></div>' +
+    '<div class="field"><label for="p-exo">Début d\'exercice (MM-JJ)</label><input id="p-exo" value="' + esc(p.exerciceDebut || "01-01") + '" placeholder="01-01" data-admin></div>' +
     TAUX.filter(t => t !== "0").map(t => '<div class="field"><label for="p-tva-' + t.replace(".", "_") + '">TVA déductible ' + fr(Number(t)) + ' %</label><input id="p-tva-' + t.replace(".", "_") + '" value="' + esc(p.tvaDeductible[t] || "") + '" data-admin></div>').join("") +
     '</div><h3>Comptes de charges</h3><table><thead><tr><th style="width:140px;">Compte</th><th>Libellé</th></tr></thead><tbody>' +
     p.comptesCharges.concat([{ compte: "", libelle: "" }]).map(c => '<tr><td><input class="pc-compte" value="' + esc(c.compte) + '" style="width:120px;padding:6px;border:1px solid var(--line-strong);border-radius:7px;" data-admin></td><td><input class="pc-libelle" value="' + esc(c.libelle) + '" style="width:100%;padding:6px;border:1px solid var(--line-strong);border-radius:7px;" data-admin></td></tr>').join("") +
     '</tbody></table><div class="row" style="margin-top:12px;"><button class="btn primary" id="pEnregistrer" data-admin>Enregistrer</button></div><div class="msg" id="msgParams"></div></div>';
 }
 async function enregistrerReglages(){
-  const v = id => (($("#" + id) || {}).value || "").trim(), p = { journalAchats: v("p-journal").toUpperCase() || "AC", compteFournisseursDivers: v("p-divers") || "4011", tvaDeductible: { "0": "" }, comptesCharges: [] };
+  const v = id => (($("#" + id) || {}).value || "").trim(), p = { journalAchats: v("p-journal").toUpperCase() || "AC", compteFournisseursDivers: v("p-divers") || "4011", exerciceDebut: v("p-exo") || "01-01", tvaDeductible: { "0": "" }, comptesCharges: [] };
+  if(!/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(p.exerciceDebut)) return msg("msgParams", "Début d'exercice au format MM-JJ (ex. 01-01).");
   for(const t of TAUX.filter(t => t !== "0")){ const x = v("p-tva-" + t.replace(".", "_")); if(x && !/^445\d{1,7}$/.test(x)) return msg("msgParams", "Compte de TVA " + t + " % invalide (445…)."); p.tvaDeductible[t] = x; }
   const cs = [...document.querySelectorAll(".pc-compte")], ls = [...document.querySelectorAll(".pc-libelle")], vus = {};
   for(let i = 0; i < cs.length; i++){ const co = cs[i].value.trim(), li = ls[i].value.trim(); if(!co && !li) continue; if(!/^(6\d{1,8}|2\d{2,8})$/.test(co)) return msg("msgParams", "Compte « " + co + " » invalide (classe 6, ou 2 pour une immobilisation)."); if(vus[co]) return msg("msgParams", "Compte " + co + " en double."); vus[co] = 1; p.comptesCharges.push({ compte: co, libelle: li || co }); }
@@ -549,6 +552,8 @@ const REGLES_BASE = [
 const COMPTES_SPECIAUX = [["455", "Compte courant du gérant"], ["421", "Rémunérations dues (salarié à préciser)"], ["431", "URSSAF"], ["6451", "Cotisations URSSAF"], ["64581", "Cotisations URSSAF (2)"],
   ["4373", "Retraite Klesia"], ["4374", "Prévoyance Klesia"], ["4421", "Prélèvement à la source"], ["445511", "TVA à décaisser"], ["44567", "Crédit de TVA"], ["164", "Emprunts"], ["6611", "Intérêts des emprunts"],
   ["6278", "Frais bancaires"], ["635", "Impôts et taxes"], ["2711", "Titres immobilisés (parts sociales)"], ["275", "Dépôts et cautionnements"], ["58", "Virements internes"], ["4011", "Fournisseurs divers (CB)"], ["4111", "Clients divers"]];
+const reMot = k => new RegExp("(^|[^a-z0-9])" + k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "($|[^a-z0-9])");
+const contientMot = (texte, k) => reMot(k).test(texte);
 const motsOk = (texte, regle) => String(regle || "").split("|").map(x => x.trim()).filter(Boolean).some(alt => alt.split("&").every(m => texte.includes(norm(m).trim())));
 const decoder = b => { try{ return new TextDecoder("utf-8", { fatal: true }).decode(b); }catch(e){ return new TextDecoder("windows-1252").decode(b); } };
 const dateFr = s => { const m = String(s || "").trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? m[3] + "-" + m[2] + "-" + m[1] : ""; };
@@ -571,7 +576,7 @@ function proposer(x){
   for(const r of REGLES_BASE) if((!r.sens || r.sens === sens) && motsOk(t, r.mots)) return { compte: r.compte, intitule: r.lib, source: "base" };
   if(sens === "D"){
     let best = null, lg = 0;
-    S.fournisseurs.forEach(f => { [f.nom].concat(String(f.motsCles || "").split(";")).map(k => norm(k).trim()).filter(k => k.length >= 3).forEach(k => { if(t.includes(k) && k.length > lg){ best = f; lg = k.length; } }); });
+    S.fournisseurs.forEach(f => { [f.nom].concat(String(f.motsCles || "").split(";")).map(k => norm(k).trim()).filter(k => k.length >= 3).forEach(k => { if(k.length > lg && contientMot(t, k)){ best = f; lg = k.length; } }); });
     if(best){
       const achat = S.achats.find(a => a.statut === "valide" && !a.avoir && a.fournisseurCode === best.code && Math.abs(a.ttc - Math.abs(x.montant)) < 0.01 && !S.lignesBanque.some(l => l.achatId === a.id && l.id !== x.id));
       return { compte: best.compte, intitule: best.nom, source: "fournisseur", achatId: achat ? achat.id : "" };
@@ -579,7 +584,7 @@ function proposer(x){
     if(/cb\*{4}/.test(t)) return { compte: S.params.compteFournisseursDivers || "4011", intitule: "Fournisseurs divers (CB)", source: "base" };
   } else {
     let best = null, lg = 0;
-    S.clientsTous.forEach(c => { const k = norm(c.nom).replace(/^(sas|sarl|eurl|sa|sci|ei)\s+/, "").trim(); if(k.length >= 4 && t.includes(k) && k.length > lg){ best = c; lg = k.length; } });
+    S.clientsTous.forEach(c => { const k = norm(c.nom).replace(/^(sas|sarl|eurl|sa|sci|ei)\s+/, "").trim(); if(k.length >= 4 && k.length > lg && contientMot(t, k)){ best = c; lg = k.length; } });
     if(best){
       const rg = S.reglementsVentes.find(r => r.statut === "valide" && r.clientCode === best.code && Math.abs(r.montant - x.montant) < 0.01 && Math.abs(new Date(r.date) - new Date(x.dateCompta)) <= 7 * 864e5 && !S.lignesBanque.some(l => l.reglementId === r.id && l.id !== x.id));
       return { compte: clientsPref + best.code, intitule: best.nom, source: "client", reglementId: rg ? rg.id : "" };
@@ -733,6 +738,99 @@ async function enregistrerReglagesBanque(){
   catch(e){ console.error(e); msg("msgRb", "Enregistrement refusé (" + (e.code || "erreur") + ")"); }
 }
 
+/* ============================================================
+   C3 : situation comptable à tout moment. Rassemble :
+   - ventes : factures et avoirs émis dans Facturation (HT par compte de vente, TVA collectée) ;
+   - achats : factures fournisseurs validées ici (HT par compte de charge, TVA déductible) ;
+   - frais de route : tickets carburant, AdBlue et péages (HT, TVA) ;
+   - banque : charges payées directement (frais, URSSAF, Klesia…), salaires nets et prélèvement à la source, trésorerie ;
+   - pendant la transition : encaissements clients hors Facturation (factures faites dans EBP) et dépenses fournisseurs
+     payées sans facture déposée, en estimation, chacun débrayable.
+   Ce n'est pas un bilan certifié : c'est un tableau de bord de gestion, à rapprocher d'EBP en fin d'exercice.
+   ============================================================ */
+const GROUPES_CHARGES = [["60", "Achats et fournitures"], ["61", "Services extérieurs (loyers, crédit-bail, entretien, assurances)"], ["62", "Autres services extérieurs (honoraires, péages, télécom, banque)"],
+  ["63", "Impôts et taxes"], ["64", "Salaires et charges sociales"], ["65", "Autres charges"], ["66", "Charges financières"], ["67", "Charges exceptionnelles"], ["68", "Dotations"]];
+const COMPTES_FRAIS_ROUTE = ["401001", "40103", "401039"];   // fournisseurs dont les tickets sont saisis dans Frais de route
+const soldeVente = f => r2(((f.totaux || {}).ttc || 0) - (f.avoirs || []).reduce((s, a) => s + (+a.ttc || 0), 0) - (f.reglements || []).reduce((s, r) => s + (+r.montant || 0), 0));
+function situation(du, au, opt){
+  opt = opt || {}; const P = {}, C = {}, add = (o, k, v) => { if(Math.abs(v) >= 0.005) o[k] = r2((o[k] || 0) + v); };
+  let tvaColl = 0, tvaDed = 0, estimCA = 0, sansFacture = 0; const detailSans = {}, pref = (S.paramsVentes && S.paramsVentes.prefixeClient) || "411";
+  // ventes
+  S.facturesVentes.filter(f => f.statut === "emise" && f.dateFacture >= du && f.dateFacture <= au).forEach(f => {
+    const s = f.type === "AV" ? -1 : 1; (f.lignes || []).forEach(l => add(P, l.compte || "706", s * (+l.montantHt || 0)));
+    Object.values((f.totaux || {}).tva || {}).forEach(t => { tvaColl = r2(tvaColl + s * (+t.montant || 0)); });
+  });
+  // achats
+  S.achats.filter(a => a.statut === "valide" && a.date >= du && a.date <= au).forEach(a => { const s = a.avoir ? -1 : 1; (a.lignes || []).forEach(l => { add(C, l.compte, s * (+l.ht || 0)); tvaDed = r2(tvaDed + s * (+l.tva || 0)); }); });
+  // frais de route
+  S.tickets.filter(t => t.date >= du && t.date <= au).forEach(t => { add(C, t.kind === "peage" ? "6251" : t.kind === "adblue" ? "60617" : "60614", +t.ht || 0); tvaDed = r2(tvaDed + (+t.tva || 0)); });
+  // banque
+  S.lignesBanque.filter(l => l.compte && l.dateCompta >= du && l.dateCompta <= au).forEach(l => {
+    const co = l.compte, m = -l.montant;   // décaissement positif
+    if(/^6/.test(co)) add(C, co, m);
+    else if(/^421/.test(co) || co === "4421") add(C, "641", m);
+    else if(/^437/.test(co) || co === "431") add(C, "645", m);
+    else if(/^401|^4011/.test(co) && l.montant < 0 && !l.achatId && !COMPTES_FRAIS_ROUTE.includes(co)){ sansFacture = r2(sansFacture + m); detailSans[l.intitule || co] = r2((detailSans[l.intitule || co] || 0) + m); }
+    else if(co.indexOf(pref) === 0 && l.montant > 0 && !l.reglementId) estimCA = r2(estimCA + l.montant);
+  });
+  if(opt.sansFacture && sansFacture) add(C, "60X", sansFacture);
+  if(opt.estimCA && estimCA) add(P, "70X", r2(estimCA / 1.2));
+  const totP = r2(Object.values(P).reduce((s, v) => s + v, 0)), totC = r2(Object.values(C).reduce((s, v) => s + v, 0));
+  return { P, C, totP, totC, resultat: r2(totP - totC), tvaColl, tvaDed, estimCA, sansFacture, detailSans };
+}
+const libProduit = co => co === "70X" ? "Encaissements clients hors Facturation (estimation HT)" : ((S.paramsVentes && (S.paramsVentes.comptesVente || []).find(x => x.compte === co)) || {}).libelle || co;
+const libChargeS = co => co === "60X" ? "Dépenses payées sans facture déposée (estimation TTC)" : co === "641" ? "Salaires (nets versés + prélèvement à la source)" : co === "645" ? "Cotisations sociales" : (S.params.comptesCharges.find(c => c.compte === co) || {}).libelle || ((COMPTES_SPECIAUX.find(x => x[0] === co) || [])[1]) || libCompteBanque(co) || co;
+function periodeSituation(){
+  const d = new Date(), m = S.sMode || "mois";
+  if(m === "mois"){ const x = S.sMois || isoJ(d).slice(0, 7); const [a, b] = x.split("-").map(Number); return [x + "-01", isoJ(new Date(a, b, 0)), nomMois(x)]; }
+  if(m === "trim"){ const q = Math.floor(d.getMonth() / 3), a = new Date(d.getFullYear(), q * 3, 1); return [isoJ(a), isoJ(new Date(d.getFullYear(), q * 3 + 3, 0)), "trimestre en cours"]; }
+  if(m === "exercice"){ const deb = (S.params.exerciceDebut || "01-01"), y = isoJ(d).slice(5) >= deb ? d.getFullYear() : d.getFullYear() - 1, a = y + "-" + deb, fin = new Date(y + 1, +deb.slice(0, 2) - 1, +deb.slice(3) - 1); return [a, isoJ(fin), "exercice en cours"]; }
+  return [S.sDu || isoJ(new Date(d.getFullYear(), 0, 1)), S.sAu || isoJ(d), "période choisie"];
+}
+function vueSituation(){
+  const [du, au, lib] = periodeSituation(), opt = { estimCA: S.sEstimCA !== false, sansFacture: S.sSansFacture !== false }, X = situation(du, au, opt);
+  const sd = solde(), today = isoJ(new Date());
+  const creances = S.facturesVentes.filter(f => f.type === "FA" && f.statut === "emise").reduce((s, f) => s + Math.max(0, soldeVente(f)), 0);
+  const creancesRetard = S.facturesVentes.filter(f => f.type === "FA" && f.statut === "emise" && soldeVente(f) > 0.004 && f.echeance && f.echeance < today).reduce((s, f) => s + soldeVente(f), 0);
+  const payes = new Set(S.lignesBanque.filter(l => l.achatId).map(l => l.achatId)), aPayer = S.achats.filter(a => a.statut === "valide" && !a.avoir && !payes.has(a.id));
+  const dettes = r2(aPayer.reduce((s, a) => s + a.ttc, 0)), dettesRetard = r2(aPayer.filter(a => a.echeance && a.echeance < today).reduce((s, a) => s + a.ttc, 0));
+  const tvaNet = r2(X.tvaColl - X.tvaDed);
+  // 12 derniers mois
+  const mois = []; for(let i = 11; i >= 0; i--){ const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - i); const k = isoJ(d).slice(0, 7), [a, b] = k.split("-").map(Number), y = situation(k + "-01", isoJ(new Date(a, b, 0)), opt); mois.push({ k, p: y.totP, c: y.totC }); }
+  const max = Math.max(1, ...mois.map(x => Math.max(x.p, x.c)));
+  const kpi = (titre, val, sous, couleur) => '<div class="tuile" style="cursor:default;"><span class="st" style="margin:0 0 4px;">' + esc(titre) + '</span><span class="tt" style="font-size:22px;color:' + (couleur || "var(--ink)") + ';">' + val + '</span><span class="st">' + sous + '</span></div>';
+  const groupes = {}; Object.keys(X.C).forEach(co => { const g = co === "60X" ? "60" : co.slice(0, 2); (groupes[g] = groupes[g] || []).push(co); });
+  const bt = (k, l) => '<button class="btn' + ((S.sMode || "mois") === k ? " primary" : "") + '" data-smode="' + k + '">' + l + '</button>';
+  const moisDispo = [...new Set([].concat(S.lignesBanque.map(l => l.dateCompta.slice(0, 7)), S.achats.map(a => (a.date || "").slice(0, 7)), S.facturesVentes.map(f => (f.dateFacture || "").slice(0, 7)), [isoJ(new Date()).slice(0, 7)]).filter(Boolean))].sort().reverse();
+  return '<div class="card"><h2>📈 Situation de l\'entreprise – ' + esc(lib) + '</h2><p class="hint">Du ' + frDate(du) + ' au ' + frDate(au) + '. Tableau de bord de gestion calculé à partir de Facturation, des factures fournisseurs, des frais de route et de la banque : à rapprocher d\'EBP en fin d\'exercice.</p>' +
+    '<div class="row" style="margin-bottom:8px;">' + bt("mois", "Mois") + bt("trim", "Trimestre") + bt("exercice", "Exercice") + bt("perso", "Période") +
+    ((S.sMode || "mois") === "mois" ? '<select id="s-mois" style="padding:8px;border:1px solid var(--line-strong);border-radius:9px;">' + moisDispo.map(m => '<option value="' + m + '"' + (m === (S.sMois || moisDispo[0]) ? " selected" : "") + '>' + esc(nomMois(m)) + '</option>').join("") + '</select>' : "") +
+    (S.sMode === "perso" ? '<input id="s-du" type="date" value="' + esc(du) + '" style="padding:7px;border:1px solid var(--line-strong);border-radius:9px;"><input id="s-au" type="date" value="' + esc(au) + '" style="padding:7px;border:1px solid var(--line-strong);border-radius:9px;">' : "") + '</div>' +
+    '<div class="row" style="margin-bottom:12px;"><label style="display:flex;gap:6px;align-items:center;font-size:14px;"><input type="checkbox" id="s-estim" style="width:18px;height:18px;"' + (opt.estimCA ? " checked" : "") + '> Compter les encaissements clients hors Facturation (' + eur(X.estimCA) + ' TTC)</label>' +
+    '<label style="display:flex;gap:6px;align-items:center;font-size:14px;"><input type="checkbox" id="s-sansfac" style="width:18px;height:18px;"' + (opt.sansFacture ? " checked" : "") + '> Compter les dépenses sans facture déposée (' + eur(X.sansFacture) + ')</label></div>' +
+    '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));">' +
+    kpi("Trésorerie (banque)", sd == null ? "—" : eur(sd), sd == null ? "solde de départ à saisir (Réglages banque)" : "au dernier relevé importé", sd != null && sd < 0 ? "#a32d2d" : "") +
+    kpi("Chiffre d'affaires HT", eur(X.totP), "sur la période") +
+    kpi("Charges", eur(X.totC), "HT (achats) + payées (banque)") +
+    kpi("Résultat provisoire", eur(X.resultat), X.totP ? Math.round(X.resultat / X.totP * 100) + " % du CA" : "", X.resultat < 0 ? "#a32d2d" : "#0f6e56") +
+    kpi("TVA de la période", eur(tvaNet), "collectée " + eur(X.tvaColl) + " – déductible " + eur(X.tvaDed), tvaNet > 0 ? "#8a2c0d" : "") +
+    kpi("Clients à encaisser", eur(r2(creances)), "dont en retard " + eur(r2(creancesRetard)) + " (Facturation)") +
+    kpi("Fournisseurs à payer", eur(dettes), "dont échu " + eur(dettesRetard) + " (" + aPayer.length + " facture(s))") + '</div></div>' +
+    '<div class="card"><h2>Évolution sur 12 mois</h2><div style="display:flex;align-items:flex-end;gap:10px;height:200px;padding:8px 0;border-bottom:1px solid var(--line);">' +
+    mois.map(x => '<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;"><div style="display:flex;align-items:flex-end;gap:3px;height:170px;" title="' + esc(nomMois(x.k)) + ' : CA ' + eur(x.p) + ' · charges ' + eur(x.c) + '">' +
+      '<div style="width:14px;height:' + Math.round(x.p / max * 170) + 'px;background:#0f6e56;border-radius:3px 3px 0 0;"></div><div style="width:14px;height:' + Math.round(x.c / max * 170) + 'px;background:#d08b4a;border-radius:3px 3px 0 0;"></div></div>' +
+      '<span class="hint" style="margin:0;font-size:11px;">' + esc(new Date(x.k + "-15").toLocaleDateString("fr-FR", { month: "short" })) + '</span></div>').join("") + '</div>' +
+    '<p class="hint" style="margin-top:6px;"><span style="display:inline-block;width:10px;height:10px;background:#0f6e56;border-radius:2px;"></span> Chiffre d\'affaires HT &nbsp; <span style="display:inline-block;width:10px;height:10px;background:#d08b4a;border-radius:2px;"></span> Charges</p></div>' +
+    '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(380px,1fr));">' +
+    '<div class="card"><h2>Produits</h2><table><tbody>' + Object.keys(X.P).sort().map(co => '<tr><td>' + esc(co === "70X" ? "" : co) + ' ' + esc(libProduit(co)) + '</td><td style="text-align:right;">' + eur(X.P[co]) + '</td></tr>').join("") +
+    '<tr style="background:#efeee8;"><td><b>Total</b></td><td style="text-align:right;"><b>' + eur(X.totP) + '</b></td></tr></tbody></table></div>' +
+    '<div class="card"><h2>Charges</h2><table><tbody>' + GROUPES_CHARGES.filter(([g]) => groupes[g]).map(([g, lg]) => { const t = r2(groupes[g].reduce((s, co) => s + X.C[co], 0));
+      return '<tr style="background:#f4f3ee;"><td><b>' + esc(lg) + '</b></td><td style="text-align:right;"><b>' + eur(t) + '</b></td></tr>' + groupes[g].sort().map(co => '<tr><td style="padding-left:18px;">' + esc(co === "60X" ? "" : co) + ' ' + esc(libChargeS(co)) + '</td><td style="text-align:right;">' + eur(X.C[co]) + '</td></tr>').join(""); }).join("") +
+    Object.keys(groupes).filter(g => !GROUPES_CHARGES.some(x => x[0] === g)).map(g => groupes[g].map(co => '<tr><td>' + esc(co + " " + libChargeS(co)) + '</td><td style="text-align:right;">' + eur(X.C[co]) + '</td></tr>').join("")).join("") +
+    '<tr style="background:#efeee8;"><td><b>Total</b></td><td style="text-align:right;"><b>' + eur(X.totC) + '</b></td></tr></tbody></table>' +
+    (X.sansFacture ? '<p class="hint" style="margin-top:8px;">Dépenses payées sans facture déposée : ' + Object.keys(X.detailSans).sort((a, b) => X.detailSans[b] - X.detailSans[a]).slice(0, 8).map(k => esc(k) + " " + eur(X.detailSans[k])).join(" · ") + '. Dépose leurs factures pour récupérer la TVA et affiner le résultat.</p>' : "") + '</div></div>';
+}
+
 /* ---------- événements ---------- */
 $("#tuiles").addEventListener("click", ev => { const b = ev.target.closest(".tuile"); if(!b) return; S.vue = b.dataset.vue; S.sel = ""; try{ localStorage.setItem("stls-compta-vue", S.vue); }catch(e){} render(); });
 $("#vue").addEventListener("click", async ev => {
@@ -764,6 +862,7 @@ $("#vue").addEventListener("click", async ev => {
   if(id === "bReaffecter") return reaffecterTout();
   if(id === "rbEnregistrer") return enregistrerReglagesBanque();
   if(t.dataset.supprRegle){ if(!confirm("Supprimer cette règle ?")) return; try{ await deleteDoc(doc(db, "stls_banque_regles", t.dataset.supprRegle)); S.reglesBanque = S.reglesBanque.filter(r => r.id !== t.dataset.supprRegle); render(); }catch(e){ toast("Suppression refusée (" + (e.code || "erreur") + ")"); } return; }
+  if(t.dataset.smode){ S.sMode = t.dataset.smode; return render(); }
   if(t.dataset.bmois){ S.bMois = t.dataset.bmois; S.selBq = ""; return render(); }
   if(t.dataset.bfiltre){ S.bFiltre = t.dataset.bfiltre; return render(); }
   const tr = t.closest("tr.clic"); if(!tr) return;
@@ -782,6 +881,10 @@ $("#vue").addEventListener("change", ev => {
   if(t.id === "releve"){ if(t.files[0]) importerReleve(t.files[0]); t.value = ""; return; }
   if(t.id === "b-du" || t.id === "b-au"){ if(/^\d{4}-\d{2}-\d{2}$/.test(t.value)){ S[t.id === "b-du" ? "bDu" : "bAu"] = t.value; render(); } return; }
   if(t.id === "b-nouv"){ S.bNouv = t.checked; return render(); }
+  if(t.id === "s-mois"){ S.sMois = t.value; return render(); }
+  if(t.id === "s-du" || t.id === "s-au"){ if(/^\d{4}-\d{2}-\d{2}$/.test(t.value)){ S[t.id === "s-du" ? "sDu" : "sAu"] = t.value; render(); } return; }
+  if(t.id === "s-estim"){ S.sEstimCA = t.checked; return render(); }
+  if(t.id === "s-sansfac"){ S.sSansFacture = t.checked; return render(); }
   if(t.id === "a-four"){ const o = lireFiche(); const f = four(t.value); if(o && f){ o.lignes.forEach(l => { if(!l.compte) l.compte = f.compteCharge || ""; }); o.mode = f.mode || o.mode; } if(o){ const i = S.achats.findIndex(x => x.id === o.id); S.achats[i] = Object.assign({}, S.achats[i], o); render(); } return; }
   if(t.classList && t.classList.contains("al-taux")) return majTotaux();
   if(t.id === "e-du" || t.id === "e-au"){ if(/^\d{4}-\d{2}-\d{2}$/.test(t.value)){ S[t.id === "e-du" ? "eDu" : "eAu"] = t.value; render(); } return; }
@@ -808,6 +911,8 @@ async function demarrer(user){
   ecoutes.push(onSnapshot(doc(db, "stls_compta", "banque"), s => { S.banque = Object.assign(JSON.parse(JSON.stringify(BANQUE_DEF)), s.exists() ? s.data() : {}); rafraichir(); }, erreur("Réglages banque")));
   ecoutes.push(onSnapshot(collection(db, "stls_banque"), s => { S.lignesBanque = s.docs.map(d => d.data()); rafraichir(); }, erreur("Banque")));
   ecoutes.push(onSnapshot(collection(db, "stls_banque_regles"), s => { S.reglesBanque = s.docs.map(d => d.data()); rafraichir(); }, erreur("Règles bancaires")));
+  ecoutes.push(onSnapshot(collection(db, "stls_factures"), s => { S.facturesVentes = s.docs.map(d => d.data()); if(S.vue === "situation") rafraichir(); }, e => console.error(e)));
+  ecoutes.push(onSnapshot(collection(db, "fraisRouteTickets"), s => { S.tickets = s.docs.map(d => d.data()); if(S.vue === "situation") rafraichir(); }, e => console.error(e)));
   ecoutes.push(onSnapshot(collection(db, "stls_reglements"), s => { S.reglementsVentes = s.docs.map(d => d.data()); }, e => console.error(e)));
   ecoutes.push(onSnapshot(doc(db, "stls_facturation", "parametres"), s => { S.paramsVentes = (s.exists() && s.data().compta) || { prefixeClient: "411" }; }, e => console.error(e)));
   const agences = (g.agenciesList || []).map(a => typeof a === "string" ? a : a && a.code).filter(Boolean), tous = {};
@@ -825,7 +930,7 @@ onAuthStateChanged(auth, user => {
   if(!user){ $("#login").hidden = false; $("#app").hidden = true; return; }
   $("#login").hidden = true; $("#app").hidden = false; $("#who").textContent = user.email; demarrer(user);
 });
-window.__compta = { S, analyser, ecrituresAchats, ecrituresBanque, proposer, lireReleve, render };   // tests
+window.__compta = { S, situation, analyser, ecrituresAchats, ecrituresBanque, proposer, lireReleve, render };   // tests
 </script>
 </body>
 </html>
