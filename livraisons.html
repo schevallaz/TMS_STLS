@@ -697,7 +697,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0141';
+var APP_VERSION = '2026.0142';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -2182,6 +2182,13 @@ function factMontantGrille(clientCode, suppCode){
   return (v === undefined || v === null || v === '' || isNaN(+v)) ? null : +v;
 }
 // état de facturation d'un BL : { statut: 'ok' | 'zero' | 'bloque', totalHt, base, source, supplements, raison, libelle }
+// CA HT d'une tournée = somme du « à facturer » de chaque BL (mêmes règles que la facturation) ; les BL bloqués sont comptés à part
+function caTournee(bons){
+  var t = 0, bl = [], z = 0;
+  (bons||[]).forEach(function(b){ var r; try{ r = factCalcul(b); }catch(e){ r = { statut: 'bloque', raison: 'erreur de calcul' }; }
+    if(r.statut === 'ok') t += r.totalHt || 0; else if(r.statut === 'zero') z++; else bl.push(b.numero+' : '+r.raison); });
+  return { total: Math.round(t*100)/100, bloques: bl.length, titre: 'CA HT prévu de la tournée'+(z ? ' · '+z+' BL à valeur 0' : '')+(bl.length ? ' · non comptés : '+bl.join(' ; ') : '') };
+}
 function factCalcul(b){
   var f = b.facturation || {}, mode = f.mode || 'standard';
   if(mode === 'port_paye') return f.tiersPayeur ? { statut: 'zero', totalHt: 0, libelle: 'Port payé – réglé par '+f.tiersPayeur } : { statut: 'bloque', raison: 'Tiers payeur manquant (port payé)' };
@@ -7082,10 +7089,11 @@ function renderTourneesPlanifiees(){
       var tSurPlace = bons.reduce(function(s,b){ return s + tempsBL(b).total; }, 0), nMontageVide = bons.filter(function(b){ var t = tempsBL(b); return t.montageActif && !t.montage; }).length;
       var imp = bons.filter(function(b){ return b.estImperative; });
       var idA = escapeHtml(inst.id);
+      var ca = caTournee(bons);
       var h = '<div class="hist-item" id="plcard-'+idA+'">'+
         '<div class="hd"><span class="nom" style="color:var(--accent);font-weight:700;">'+(admin ? '<input type="checkbox" class="pl-suppr-sel" data-id="'+idA+'"'+(planSupprSel[inst.id] ? ' checked' : '')+' title="Cocher pour supprimer" style="width:18px;height:18px;margin-right:8px;vertical-align:middle;">' : '')+'🚛 '+escapeHtml(inst.tourneeId)+' — '+escapeHtml(fmtDateLong(inst.date))+'</span>'+
         '<span style="color:'+st.color+';font-weight:700;font-size:12.5px;">'+st.icon+' '+st.label+'</span></div>'+
-        '<div class="sub">'+escapeHtml((TOURNEE_TYPE_LABELS[ref.type]||ref.type||'')+' '+(ref.heureDebut||'')+'–'+(ref.heureFin||''))+' · <strong>'+bons.length+' BL · '+kg.toFixed(1)+' kg · '+colis+' colis · ⏱ '+fmtMinutes(tSurPlace)+' sur place</strong>'+(nMontageVide ? ' <span style="color:#e8792e;">('+nMontageVide+' montage'+(nMontageVide>1?'s':'')+' sans temps)</span>' : '')+(enCours || inst.statut==='terminee' ? ' · '+nLivres+'/'+bons.length+' livré'+(nLivres>1?'s':'') : '')+'</div>';
+        '<div class="sub">'+escapeHtml((TOURNEE_TYPE_LABELS[ref.type]||ref.type||'')+' '+(ref.heureDebut||'')+'–'+(ref.heureFin||''))+' · <strong>'+bons.length+' BL · '+kg.toFixed(1)+' kg · '+colis+' colis · ⏱ '+fmtMinutes(tSurPlace)+' sur place</strong>'+(bons.length ? ' · <span title="'+escapeHtml(ca.titre)+'" style="font-weight:700;color:'+(ca.bloques ? '#c0392b' : '#1e8e3e')+';">💶 '+factEur(ca.total)+' HT'+(ca.bloques ? ' <span style="font-weight:600;">('+ca.bloques+' BL sans tarif)</span>' : '')+'</span>' : '')+(nMontageVide ? ' <span style="color:#e8792e;">('+nMontageVide+' montage'+(nMontageVide>1?'s':'')+' sans temps)</span>' : '')+(enCours || inst.statut==='terminee' ? ' · '+nLivres+'/'+bons.length+' livré'+(nLivres>1?'s':'') : '')+'</div>';
       if(tourneeEnvoyee(inst)){
         var btnPli = '<button type="button" class="btn ghost pl-deplier" data-id="'+idA+'" style="width:auto;padding:4px 10px;font-size:12.5px;margin-top:6px;">'+(planDeplie[inst.id] ? '▴ Réduire' : '▾ Afficher le détail')+'</button>';
         if(!planDeplie[inst.id]){
