@@ -697,7 +697,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0140';
+var APP_VERSION = '2026.0141';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -1499,7 +1499,7 @@ function renderBLManagePanel(numero, boxId){
   html = '<div class="blv-seg" data-numero="'+escapeHtml(numero)+'" style="display:flex;gap:6px;margin:0 0 12px;padding:4px;background:#f1f3f1;border-radius:12px;">'+
       '<button type="button" class="blv-btn" data-vue="modif" style="flex:1;border:0;border-radius:9px;padding:9px 10px;font-weight:700;font-size:14px;cursor:pointer;'+(vue === 'modif' ? 'background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12);color:var(--ink);' : 'background:transparent;color:var(--ink-soft);')+'">✏️ Modification</button>'+
       '<button type="button" class="blv-btn" data-vue="fact" style="flex:1;border:0;border-radius:9px;padding:9px 10px;font-weight:700;font-size:14px;cursor:pointer;'+(vue === 'fact' ? 'background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12);color:var(--ink);' : 'background:transparent;color:var(--ink-soft);')+'">💶 Facturation'+pastille+'</button></div>'+
-    '<div class="blv-zone" data-vue="modif"'+(vue === 'modif' ? '' : ' style="display:none;"')+'>'+html+'<div id="bl-retour-'+numero+'"></div></div>'+
+    '<div class="blv-zone" data-vue="modif"'+(vue === 'modif' ? '' : ' style="display:none;"')+'>'+html+'<div id="bl-cr-'+numero+'"></div><div id="bl-retour-'+numero+'"></div></div>'+
     '<div class="blv-zone" data-vue="fact"'+(vue === 'fact' ? '' : ' style="display:none;"')+'><div id="bl-fact-'+numero+'"></div></div>';
   html += '<div id="bl-suivicl-'+numero+'">'+suiviClientHtml(numero)+'</div>';
   html += '<div id="bl-actions-'+numero+'" style="margin-top:14px;"></div>';
@@ -1510,6 +1510,7 @@ function renderBLManagePanel(numero, boxId){
   majTempsPanneauBL(numero);
   retourBrouillons[numero] = null;
   renderBLFacturation(numero);
+  renderBLCr(numero);
   renderBLRetour(numero);
   box.style.display = 'block';
   renderBLActions(numero);
@@ -1901,12 +1902,56 @@ function factPrestaCumul(b){
 function factVal(f, k, cum, defaut){ return (f[k] !== undefined && f[k] !== null && f[k] !== '') ? f[k] : (cum[k] !== null && cum[k] !== undefined && cum[k] !== false ? cum[k] : defaut); }
 // contre-remboursement du BL : celui posé sur le BL (agenda Lapeyre, correction), sinon la somme des CR saisis à la réception
 function crDuBL(b){
+  if(b.cr && b.cr.aucun) return null;   // « pas de CR sur ce BL » choisi à la main : remplace aussi ceux des commandes
   if(b.cr && (b.cr.montant > 0 || b.cr.aVerifier)) return Object.assign({ source:'bl' }, b.cr);
   var tot = 0, modes = [], ordres = [], det = [];
   factIdsCommandes(b).forEach(function(id){ var x = factRec[id] && factRec[id].cr; if(!x || !(x.montant > 0)) return;
     tot += +x.montant; det.push({ commande: factRec[id].labelNumber || id, montant: +x.montant, ordre: x.ordreLibelle || 'STLS' });
     (x.modes || []).forEach(function(m){ if(modes.indexOf(m) < 0) modes.push(m); }); var o = x.ordreLibelle || 'STLS'; if(ordres.indexOf(o) < 0) ordres.push(o); });
   return tot > 0 ? { montant: Math.round(tot * 100) / 100, modes: modes, ordreLibelle: ordres.join(' / '), detail: det, source:'commandes' } : null;
+}
+// ---------- modification du contre-remboursement d'un BL (même dans une tournée envoyée : l'appli du chauffeur est mise à jour) ----------
+function renderBLCr(numero){
+  var el = document.getElementById('bl-cr-'+numero), b = state.bons.find(function(x){ return x.numero===numero; }); if(!el || !b) return;
+  var c = crDuBL(b), cl = factClientDuBL(b), manuel = b.cr && b.cr.source === 'manuel';
+  var origine = !c ? (b.cr && b.cr.aucun ? 'supprimé à la main' : 'aucun') : (c.source === 'commandes' ? 'saisi à la réception des commandes' : (manuel ? 'modifié par '+(b.cr.modifiePar||'?')+' le '+fmtDate(String(b.cr.modifieLe||'').slice(0, 10)) : 'agenda Lapeyre'));
+  var modes = (c && c.modes && c.modes.length) ? c.modes : ['cheque'], ordre = (b.cr && b.cr.ordre) || (c && /lapeyre/i.test(c.ordreLibelle||'') ? 'autre' : 'stls');
+  var champ = 'width:100%;padding:8px 10px;border:1px solid var(--line-strong);border-radius:8px;font-size:14px;background:#fff;font-family:inherit;';
+  el.innerHTML = '<div style="margin-top:12px;padding:10px 12px;border:1px solid #e0b100;background:#fffbea;border-radius:10px;">'+
+    '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><b>💶 Contre-remboursement</b><span class="sub" style="margin:0;flex:1;">'+(c ? '<b>'+(c.montant > 0 ? factEur(c.montant) : 'montant à vérifier')+'</b>'+(c.ordreLibelle ? ' à l\'ordre de '+escapeHtml(c.ordreLibelle) : '')+' · ' : '')+escapeHtml(origine)+'</span>'+
+    '<button type="button" class="btn ghost cr-ouvrir" style="width:auto;padding:5px 10px;font-size:12.5px;">✏️ '+(c ? 'Modifier' : 'Ajouter un CR')+'</button></div>'+
+    '<div class="cr-form" style="display:none;margin-top:10px;">'+
+      '<div class="row2"><div class="field"><label>Montant à encaisser (€ TTC)</label><input type="text" inputmode="decimal" class="cr-montant" value="'+(c && c.montant > 0 ? String(c.montant).replace('.', ',') : '')+'" style="'+champ+'"></div>'+
+      '<div class="field"><label>À l\'ordre de</label><select class="cr-ordre" style="'+champ+'"><option value="stls"'+(ordre === 'stls' ? ' selected' : '')+'>STLS</option>'+(cl ? '<option value="client"'+(ordre === 'client' ? ' selected' : '')+'>'+escapeHtml(cl.nom || cl.code)+' (client facturé)</option>' : '')+'<option value="autre"'+(ordre === 'autre' ? ' selected' : '')+'>Autre…</option></select></div></div>'+
+      '<div class="field cr-autre-f"'+(ordre === 'autre' ? '' : ' style="display:none;"')+'><label>Bénéficiaire</label><input type="text" class="cr-autre" value="'+escapeHtml(ordre === 'autre' ? ((b.cr && b.cr.ordreLibelle) || (c && c.ordreLibelle) || '') : '')+'" placeholder="ex. Lapeyre" style="'+champ+'"></div>'+
+      '<div style="display:flex;gap:12px;flex-wrap:wrap;margin:6px 0 10px;">'+['cheque','especes','cb','virement'].map(function(m){ return '<label style="display:flex;align-items:center;gap:6px;font-weight:400;margin:0;"><input type="checkbox" class="cr-mode" value="'+m+'"'+(modes.indexOf(m) >= 0 ? ' checked' : '')+' style="width:17px;height:17px;">'+CR_MODES_LIB[m]+'</label>'; }).join('')+'</div>'+
+      '<div class="btn-row" style="gap:6px;flex-wrap:wrap;"><button type="button" class="btn accent cr-save" style="width:auto;">Enregistrer le CR</button>'+(c ? '<button type="button" class="btn ghost cr-aucun" style="width:auto;color:#c0392b;">Pas de CR sur ce BL</button>' : '')+'<button type="button" class="btn ghost cr-annuler" style="width:auto;">Annuler</button></div>'+
+      (c && c.source === 'commandes' ? '<p class="hint" style="margin:8px 0 0;">Le montant actuel vient des commandes (Gestion Dépôt). Ce que tu enregistres ici le remplace pour ce BL.</p>' : '')+
+    '</div></div>';
+  var q = function(s){ return el.querySelector(s); };
+  q('.cr-ouvrir').onclick = function(){ var f = q('.cr-form'); f.style.display = f.style.display === 'block' ? 'none' : 'block'; };
+  q('.cr-annuler').onclick = function(){ q('.cr-form').style.display = 'none'; };
+  q('.cr-ordre').onchange = function(){ q('.cr-autre-f').style.display = this.value === 'autre' ? 'block' : 'none'; };
+  q('.cr-save').onclick = function(){
+    var m = parseFloat(String(q('.cr-montant').value).replace(/\s/g, '').replace(',', '.')), o = q('.cr-ordre').value, lib = o === 'stls' ? 'STLS' : (o === 'client' ? (cl ? cl.nom || cl.code : '') : q('.cr-autre').value.trim());
+    var md = Array.prototype.filter.call(el.querySelectorAll('.cr-mode'), function(x){ return x.checked; }).map(function(x){ return x.value; });
+    if(!(m > 0)){ banner('Indique le montant à encaisser (ou « Pas de CR sur ce BL »)'); return; }
+    if(!md.length){ banner('Coche au moins un mode de paiement'); return; }
+    if(o === 'autre' && !lib){ banner('Indique le bénéficiaire du chèque'); return; }
+    crEnregistrer(numero, { montant: Math.round(m * 100) / 100, modes: md, ordre: o, ordreLibelle: lib, aVerifier: false, aucun: false, texte: '' });
+  };
+  if(q('.cr-aucun')) q('.cr-aucun').onclick = function(){ if(confirm('Aucun contre-remboursement à encaisser pour le BL '+numero+' ?')) crEnregistrer(numero, { montant: 0, modes: [], ordre: '', ordreLibelle: '', aVerifier: false, aucun: true, texte: '' }); };
+}
+async function crEnregistrer(numero, cr){
+  var b = state.bons.find(function(x){ return x.numero===numero; }); if(!b) return;
+  var avant = crDuBL(b);
+  cr.source = 'manuel'; cr.modifieLe = new Date().toISOString(); cr.modifiePar = currentIdentity();
+  cr.avant = avant ? { montant: avant.montant || 0, ordreLibelle: avant.ordreLibelle || '', source: avant.source || '' } : null;
+  await saveBonPatch(numero, { cr: cr });
+  var inst = b.affectation && b.affectation.instanceId ? state.instances.find(function(i){ return i.id===b.affectation.instanceId; }) : null;
+  try{ if(inst) await republierSiLien(inst, 'modification', numero); }catch(e){ console.error('republication CR', e); }
+  banner('BL '+numero+' : '+(cr.aucun ? 'contre-remboursement retiré' : 'contre-remboursement de '+factEur(cr.montant))+(inst && inst.lienActif ? ' · l\'appli du chauffeur est à jour' : ''));
+  renderBLCr(numero); renderBLFacturation(numero); refreshAllBonLists();
 }
 var CR_MODES_LIB = { cheque:'chèque(s)', especes:'espèces', cb:'carte bancaire', virement:'virement' };
 function crBadge(b){
