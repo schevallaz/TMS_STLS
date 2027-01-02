@@ -527,7 +527,7 @@ const firebaseConfig = {
 const COLLECTION = "fichesSuivi";
 const PARAMS_COL = "fichesSuiviParams";
 const CATALOGUE_COL = "fichesSuiviCatalogue";
-const VERSION = "5.4";
+const VERSION = "5.5";
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail }
@@ -1488,6 +1488,7 @@ function projetPanel(c,p){
           ${open?`<div class="st-body">${stepBody(c,p,df.id)}</div>`:""}
         </div>`; }).join("")}
     </div>
+    ${factureBlock(c,p)}
     ${margeBlock(c,p)}
     <div class="proj-suivi">
       <h3 class="sub" style="margin-top:26px">Suivi du projet ${esc(projLabel(c,p))}</h3>
@@ -2714,6 +2715,8 @@ $("#main").addEventListener("click", async e=>{
     const cs=document.getElementById(`tr-cl-${key}`), co=cs?.selectedOptions?.[0];
     await transmettreCommande(c,c.projets[pid],+i,document.getElementById(`tr-ag-${key}`)?.value,{code:cs?.value||"",nom:co?.dataset.nom||""},document.getElementById(`tr-rq-${key}`)?.value.trim());
     ts.disabled=false; return; }
+  const fp=t.closest("[data-fact-prep]");
+  if(fp){ flushPending(); fp.disabled=true; await preparerFacture(c,c.projets[fp.dataset.factPrep]); fp.disabled=false; return; }
   const dr=t.closest("[data-depot-refresh]");
   if(dr){ const [pid,i]=dr.dataset.depotRefresh.split("|"); fetchDepot(c,c.projets[pid],+i); return; }
   const dt=t.closest("[data-depot-retry]");
@@ -2956,6 +2959,72 @@ async function bonsCommandePdf(c,p,indices){
   indices.forEach(i=>{ const x=p.commandes[i]; logSuivi(c,p.id,"s5",`Bon de commande ${x.numero} édité pour ${x.fournisseur||"le fournisseur"}${avant[indices.indexOf(i)]?"":" (numéro attribué)"}.`,"Autre"); });
   rerenderKeep();
 }
+
+
+/* ---------- Facture du projet (module Facturation du TMS) ---------- */
+// « Préparer la facture » crée un brouillon dans stls_factures (source mmp83) à partir du devis retenu : une ligne par article
+// (éco-participation à part), ou une ligne par poste en montant global ; les acomptes reçus sont repris et deviennent des
+// règlements quand un administrateur valide la facture dans Facturation. Réservé aux managers et administrateurs.
+const CAT_POSTE = { mat:"marchandise", elec:"marchandise", livr:"livraison", presta:"montage", taxe:"autre", div1:"autre", div2:"autre" };
+const MODE_FACT = { "Chèque":"cheque", "Virement":"virement", "CB":"cb", "Espèces":"especes" };
+let agenceFact = null;
+async function agenceFacturation(){
+  if(agenceFact) return agenceFact;
+  const sn=await getDoc(doc(db,"stls_depot","global")), g=sn.exists()?sn.data():{}, acc=((g.globalSecurity||{}).accounts||{})[me?.uid]||{};
+  const a0=(g.agenciesList||[])[0]; agenceFact = acc.agencyCode || (typeof a0==="string"?a0:a0?.code) || "83";
+  return agenceFact;
+}
+function factureBlock(c,p){
+  const d=devisRetenu(p), f=p.facture, r=reglements(p);
+  let body;
+  if(f && f.numero) body=`<span class="tag tag-ok">Facture ${esc(f.numero)} émise le ${fmtD(f.date)}</span>${f.ttc!=null?` <span class="muted">${eur(f.ttc)} TTC</span>`:""}
+    ${(p.avoirs||[]).length?`<div class="hint">Avoir(s) : ${p.avoirs.map(a=>`${esc(a.numero)} (${eur(a.ttc)})`).join(", ")}</div>`:""}`;
+  else if(f) body=`<span class="tag tag-warn">Brouillon de facture à valider dans Facturation</span> <span class="muted">préparé le ${fmtDT(f.le)}${f.par?` par ${esc(f.par.split("@")[0])}`:""}</span>
+    <div style="margin-top:6px"><a class="linkbtn" href="facturation.html" target="_blank" rel="noopener">Ouvrir Facturation</a> <button type="button" class="linkbtn" data-fact-prep="${p.id}">Mettre à jour le brouillon avec le devis actuel</button></div>`;
+  else body = d.has ? `<button type="button" class="btn small" data-fact-prep="${p.id}">🧾 Préparer la facture</button>
+    <div class="hint">Reprend le devis retenu (${eur(d.ttc)} TTC)${r.recu?` et déduit les acomptes reçus (${eur(r.recu)})`:""}. Un administrateur la valide ensuite dans Facturation.</div>`
+    : `<span class="muted">Complétez le devis pour pouvoir facturer.</span>`;
+  return `<div class="proj-fact" style="margin-top:18px;padding-top:12px;border-top:1px dashed var(--line)"><h3 class="sub" style="margin:0 0 8px">Facture</h3>${body}</div>`;
+}
+function lignesFacture(c,p){
+  const d=devisRetenu(p), lignes=[], lib=projLabel(c,p), R4=x=>Math.round(x*10000)/10000;
+  if(d.lignes) d.items.forEach(it=>{
+    const q=it.q||1, eco=round2(it.ecoHT||0), ht=round2(it.ht-eco);
+    const l={designation:(it.designation||"Article")+(it.ref?` (réf. ${it.ref})`:""), categorie:CAT_POSTE[it.k]||"autre", qte:q, puHt:R4(ht/q), montantHt:ht, tva:String(it.rate)};
+    if(it.catId) l.catId=it.catId; lignes.push(l);
+    if(eco) lignes.push({designation:`Éco-participation – ${it.designation||"article"}`, categorie:"eco", qte:q, puHt:R4(eco/q), montantHt:eco, tva:String(it.rate)});
+  });
+  else d.lines.forEach(l=>{
+    if(l.ht==null) return; const eco=round2(d.ecoByK[l.k]||0), ht=round2(l.ht-eco);
+    lignes.push({designation:`${l.label} – ${lib}`, categorie:CAT_POSTE[l.k]||"autre", qte:1, puHt:ht, montantHt:ht, tva:String(l.rate)});
+    if(eco) lignes.push({designation:`Éco-participation – ${l.label}`, categorie:"eco", qte:1, puHt:eco, montantHt:eco, tva:String(l.rate)});
+  });
+  return lignes;
+}
+async function preparerFacture(c,p){
+  const d=devisRetenu(p); if(!d.has){ toast("Le devis est vide."); return; }
+  const adr=c.factDiff ? c.fact : c.install;
+  if(!adr.adresse||!adr.cp||!adr.ville){ toast("Complétez d’abord l’adresse de la fiche (facturation ou installation).",5000); return; }
+  const lignes=lignesFacture(c,p), r=reglements(p);
+  const acomptes=r.ech.filter(e=>e.recu>0).map(e=>({libelle:e.label, montant:round2(e.recu), date:String(e.le||"").slice(0,10), mode:MODE_FACT[e.mode]||"virement"}));
+  const id=`MMP-${c.id}-${p.id}`, fref=doc(db,"stls_factures",id);
+  try{
+    const ex=await getDoc(fref);
+    if(ex.exists() && ex.data().statut!=="brouillon"){ toast(`Facture déjà émise (${ex.data().numero}).`); return; }
+    if(ex.exists() && !confirm("Remplacer le brouillon existant par le devis actuel ?")) return;
+    const pro=isPro(c), p1=(c.c1.nom||c.c1.prenom)?c.c1:c.c2;
+    const data={ id, type:"FA", statut:"brouillon", source:"mmp83", agence:await agenceFacturation(), clientCode:"MMP83", clientNom:nomFiche(c),
+      clientLibre:{ ficheId:c.id, projetId:p.id, nom:nomFiche(c), adresse1:adr.adresse||"", cp:adr.cp||"", ville:adr.ville||"", pays:adr.pays||"FR",
+        email:p1.mail||c.c1.mail||c.c2.mail||"", tel:p1.tel||c.c1.tel||c.c2.tel||"", pro, siren:pro?String(c.siret||"").replace(/\D/g,"").slice(0,9):"", tvaIntra:pro?(c.tvaIntra||""):"" },
+      objet:lib2(c,p), bls:[], lot:"", lignes, acomptes, creeLe:new Date().toISOString(), creePar:me?.email||"" };
+    await setDoc(fref, clone(data));
+  }catch(e){ console.error(e); toast(e?.code==="permission-denied" ? "Préparation refusée : réservée aux managers et administrateurs (ou règles Firestore à publier)." : "Préparation impossible : vérifiez la connexion.",6000); return; }
+  p.facture={id, statut:"brouillon", le:nowLocal(), par:me?.email||""};
+  await updateFields(c.id,{[`projets.${p.id}.facture`]:clone(p.facture)});
+  logSuivi(c,p.id,"s9",`Facture préparée (${eur(d.ttc)} TTC, ${acomptes.length} acompte(s) repris), à valider dans Facturation.`,"Autre");
+  toast("Brouillon de facture créé dans Facturation"); rerenderKeep();
+}
+const lib2 = (c,p) => `${p.type}${p.libelle&&p.libelle!==p.type?` – ${p.libelle}`:""}`;
 
 /* ---------- Transmission des commandes à Gestion Dépôt ---------- */
 // Suivi clients dépose la commande dans stls_depot/agency_XX/transmissions ; le dépôt l'intègre avec son propre code
