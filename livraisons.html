@@ -697,7 +697,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0138';
+var APP_VERSION = '2026.0139';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -3944,9 +3944,31 @@ async function factFacturerSelection(){
     try{ await saveBonPatch(b.numero, { facturation: f }); faits++; }catch(e){ console.error('facturation', b.numero, e); }
   }
   factPrep.sel = {};
-  banner(faits+' BL facturés (lot '+lot+')');
+  // brouillon de facture dans le module Facturation (facturation.html) : numéro légal attribué à la validation par un administrateur
+  var brouillon = faits ? await factCreerBrouillon(lot) : null;
+  banner(faits+' BL facturés (lot '+lot+')'+(brouillon === true ? ' — brouillon de facture créé dans Facturation' : brouillon === false ? ' — ⚠ brouillon de facture non créé (droits) : voir Facturation' : ''));
   renderFacturationTab();
   setTimeout(function(){ factLotPdf(lot); factLotEbp(lot); }, 300);
+}
+// ---- brouillon de facture (collection stls_factures, id = n° de lot) : une ligne par élément facturé de chaque BL ----
+function factCategorieBL(b){ return b.type === 'emporte' || (typeof blEstRetrait === 'function' && blEstRetrait(b)) ? 'emporte' : (b.type === 'collecte' ? 'enlevement' : 'livraison'); }
+function factLignesBrouillon(bls){
+  var L = [], r2 = function(v){ return Math.round((+v || 0) * 100) / 100; };
+  bls.forEach(function(b){
+    var f = b.facturation || {}, d = f.detail || {}, base = { bl: b.numero, dateLivraison: factDateLivraison(b), contremarque: b.contremarque || '', tva: '20' };
+    if(d.valeur0){ L.push(Object.assign({}, base, { categorie: factCategorieBL(b), designation: 'BL '+b.numero+' – '+(b.contremarque || '')+' – '+d.valeur0, qte: 1, puHt: 0, montantHt: 0 })); return; }
+    L.push(Object.assign({}, base, { categorie: factCategorieBL(b), designation: 'BL '+b.numero+' – '+(b.contremarque || '')+' – '+(d.source || 'Prestation'), qte: 1, puHt: r2(d.base), montantHt: r2(d.base) }));
+    if(d.stockage > 0){ var sem = d.stockageSemaines || 1; L.push(Object.assign({}, base, { categorie: 'stockage', designation: 'Stockage BL '+b.numero+' ('+sem+' sem.)', qte: sem, puHt: r2(d.stockage / sem), montantHt: r2(d.stockage) })); }
+    (d.supplements || []).forEach(function(x){ if(+x.montantHt) L.push(Object.assign({}, base, { categorie: /montage|install/i.test((x.code || '')+' '+(x.libelle || '')) ? 'montage' : 'supplement', designation: (x.libelle || 'Supplément')+' – BL '+b.numero, qte: 1, puHt: r2(x.montantHt), montantHt: r2(x.montantHt) })); });
+  });
+  return L;
+}
+async function factCreerBrouillon(lot){
+  var bls = factLotBLs(lot); if(!bls.length || !fsReady()) return null;
+  var f0 = bls[0].facturation || {}, c = factClientDuBL(bls[0]) || {};
+  var d = { id: lot, type: 'FA', statut: 'brouillon', source: 'livraisons', agence: state.currentAgencyCode, lot: lot, clientCode: c.code || f0.clientCode || '', clientNom: c.nom || f0.clientNom || '',
+    periode: f0.periode || null, bls: bls.map(function(b){ return b.numero; }), lignes: factLignesBrouillon(bls), creeLe: new Date().toISOString(), creePar: currentIdentity() || '' };
+  try{ await db.collection('stls_factures').doc(lot).set(d); return true; }catch(e){ console.error('brouillon de facture', e); return false; }
 }
 function factLotBLs(lot){ return state.bons.filter(function(b){ return (b.facturation || {}).lot === lot; }).sort(function(a, b){ return factDateLivraison(a).localeCompare(factDateLivraison(b)) || String(a.numero).localeCompare(String(b.numero)); }); }
 function factTelecharger(nom, blob){

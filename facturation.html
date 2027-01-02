@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Facturation – STLS</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧾</text></svg>">
 <style>
 :root{
@@ -72,6 +73,7 @@ tr.clic{cursor:pointer;} tr.clic:hover td{background:#fafaf6;}
   </header>
   <div id="bandeau"></div>
   <div class="tuiles" id="tuiles">
+    <button class="tuile" data-vue="factures"><span class="ic">🧾</span><span class="tt">Factures et avoirs</span><span class="nb" id="nb-brouillons"></span><span class="st">Brouillons à valider, PDF, avoirs</span></button>
     <button class="tuile" data-vue="societe"><span class="ic">🏢</span><span class="tt">Société et mentions</span><span class="st">Coordonnées, banque, mentions légales</span></button>
     <button class="tuile" data-vue="numeros"><span class="ic">🔢</span><span class="tt">Numérotation</span><span class="st">Factures, avoirs, devis</span></button>
     <button class="tuile" data-vue="compta"><span class="ic">📒</span><span class="tt">Comptes et TVA</span><span class="st">Journaux, TVA, sous-comptes de vente</span></button>
@@ -91,7 +93,7 @@ tr.clic{cursor:pointer;} tr.clic:hover td{background:#fafaf6;}
              stls_facturation_articles/{code} (catalogue)
    Lecture : tout compte du TMS ; écriture : administrateur (règles Firestore v38).
    ============================================================ */
-const VERSION = "1.0 (E1)";
+const VERSION = "1.1 (E2)";
 const firebaseConfig = {
   apiKey: "AIzaSyDEOdOoZyWmKZyDDe6c83TBBiMQUF5z1Qk",
   authDomain: "gestion-depot-de9a4.firebaseapp.com",
@@ -102,7 +104,7 @@ const firebaseConfig = {
 };
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, deleteDoc, collection, onSnapshot, query, where } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, doc, getDoc, setDoc, deleteDoc, updateDoc, runTransaction, deleteField, arrayUnion, collection, onSnapshot, query, where } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 const app = initializeApp(firebaseConfig), auth = getAuth(app), db = getFirestore(app);
 
 const $ = s => document.querySelector(s);
@@ -136,13 +138,15 @@ const DEF = {
       { compte: "7061", libelle: "Livraisons" }, { compte: "7062", libelle: "Stockage" }, { compte: "7063", libelle: "Emportés / réception SAV" },
       { compte: "7064", libelle: "Enlèvements / ramasses" }, { compte: "7065", libelle: "Montage / installation" }, { compte: "7068", libelle: "Autres prestations" },
       { compte: "707", libelle: "Ventes de marchandises (MMP-83)" }
-    ]
+    ],
+    // compte de vente de chaque nature de ligne des factures de BL
+    affectation: { livraison: "7061", stockage: "7062", emporte: "7063", enlevement: "7064", montage: "7065", supplement: "7068", autre: "7068" }
   }
 };
 const fusion = (d, v) => { const o = JSON.parse(JSON.stringify(d)); if(!v) return o; Object.keys(v).forEach(k => { o[k] = (o[k] && typeof o[k] === "object" && !Array.isArray(o[k]) && v[k] && typeof v[k] === "object" && !Array.isArray(v[k])) ? fusion(o[k], v[k]) : v[k]; }); return o; };
 
 /* ---------- état ---------- */
-const S = { me: null, compte: null, admin: false, agences: [], agence: "", params: fusion(DEF, null), paramsMaj: null, clients: [], facClients: {}, articles: [], vue: "societe", selClient: "", selArticle: null, filtre: "" };
+const S = { me: null, compte: null, admin: false, agences: [], agence: "", params: fusion(DEF, null), paramsMaj: null, clients: [], facClients: {}, articles: [], factures: [], vue: "factures", selClient: "", selArticle: null, selFacture: "", fOnglet: "brouillons", fFiltre: "", filtre: "" };
 let ecoutes = [];
 try{ const v = localStorage.getItem("stls-fact-vue"); if(v) S.vue = v; }catch(e){}
 
@@ -157,10 +161,11 @@ function tuiles(){
   document.querySelectorAll("#tuiles .tuile").forEach(b => b.classList.toggle("active", b.dataset.vue === S.vue));
   $("#nb-clients").textContent = S.clients.length ? S.clients.length : "";
   $("#nb-articles").textContent = S.articles.length ? S.articles.length : "";
+  const nbB = S.factures.filter(f => f.statut === "brouillon").length; $("#nb-brouillons").textContent = nbB ? nbB + " à valider" : "";
 }
 function render(){
   bandeau(); tuiles();
-  const v = { societe: vueSociete, numeros: vueNumeros, compta: vueCompta, clients: vueClients, catalogue: vueCatalogue }[S.vue] || vueSociete;
+  const v = { factures: vueFactures, societe: vueSociete, numeros: vueNumeros, compta: vueCompta, clients: vueClients, catalogue: vueCatalogue }[S.vue] || vueFactures;
   $("#vue").innerHTML = v();
   if(!S.admin) document.querySelectorAll("#vue [data-admin]").forEach(e => { e.disabled = true; });
 }
@@ -264,7 +269,10 @@ function vueCompta(){
     '<h3>Sous-comptes de vente (analyses)</h3><p class="hint">Chaque article du catalogue est rattaché à l\'un de ces comptes. Ajoute une ligne vide pour créer un compte.</p>' +
     '<table><thead><tr><th style="width:140px;">Compte</th><th>Libellé</th><th style="width:50px;"></th></tr></thead><tbody id="cv-lignes">' +
     c.comptesVente.concat([{ compte: "", libelle: "" }]).map((x, i) => '<tr><td><input class="cv-compte" value="' + esc(x.compte) + '" inputmode="numeric" style="width:120px;padding:6px;border:1px solid var(--line-strong);border-radius:7px;" data-admin></td><td><input class="cv-libelle" value="' + esc(x.libelle) + '" style="width:100%;padding:6px;border:1px solid var(--line-strong);border-radius:7px;" data-admin></td><td>' + (x.compte ? '<button class="btn danger cv-suppr" data-i="' + i + '" style="padding:4px 9px;" data-admin title="Retirer">✕</button>' : "") + '</td></tr>').join("") +
-    '</tbody></table><div class="row" style="margin-top:12px;"><button class="btn primary" id="btnCompta" data-admin>Enregistrer</button></div><div class="msg" id="msgCompta"></div></div>';
+    '</tbody></table>' +
+    '<h3>Compte de vente par nature de ligne (factures des BL)</h3><p class="hint">Après un ajout de sous-compte, enregistre une première fois pour le voir apparaître dans ces listes.</p><div class="grid">' +
+    Object.keys(CATEGORIES).map(k => '<div class="field"><label for="af-' + k + '">' + esc(CATEGORIES[k]) + '</label><select id="af-' + k + '" data-admin>' + c.comptesVente.map(x => '<option value="' + esc(x.compte) + '"' + ((c.affectation || {})[k] === x.compte ? " selected" : "") + '>' + esc(x.compte + " – " + x.libelle) + '</option>').join("") + '</select></div>').join("") +
+    '</div><div class="row" style="margin-top:12px;"><button class="btn primary" id="btnCompta" data-admin>Enregistrer</button></div><div class="msg" id="msgCompta"></div></div>';
 }
 async function enregistrerCompta(){
   const v = id => (($("#" + id) || {}).value || "").trim();
@@ -281,6 +289,7 @@ async function enregistrerCompta(){
     c.comptesVente.push({ compte: co, libelle: li || co });
   }
   if(!c.comptesVente.length) return msg("msgCompta", "Au moins un compte de vente.");
+  c.affectation = {}; Object.keys(CATEGORIES).forEach(k => { const e = $("#af-" + k); c.affectation[k] = e && vus[e.value] ? e.value : c.comptesVente[0].compte; });
   const utilises = S.articles.filter(a => !vus[a.compte]).map(a => a.code);
   if(utilises.length) return msg("msgCompta", "Compte retiré encore utilisé par : " + utilises.slice(0, 8).join(", ") + ". Change d'abord ces articles.");
   await sauverParams({ compta: c }, "msgCompta");
@@ -379,6 +388,222 @@ async function supprimerArticle(){
   try{ await deleteDoc(doc(db, "stls_facturation_articles", a.code)); S.selArticle = null; render(); toast("Article supprimé"); } catch(e){ msg("msgArticle", "Suppression refusée (" + (e.code || "erreur") + ")"); }
 }
 
+/* ============================================================
+   E2 : factures des BL (brouillons créés par Livraisons › Préparation facturation), validation et numérotation légale,
+   PDF, avoirs. Collection stls_factures (id = n° de lot pour une facture, AV-… pour un avoir) ;
+   compteurs dans stls_facturation/compteurs. Une facture émise ne change plus (règles Firestore v39).
+   ============================================================ */
+const CATEGORIES = { livraison: "Livraisons", stockage: "Stockage", emporte: "Emportés / réception SAV", enlevement: "Enlèvements / ramasses", montage: "Montage / installation", supplement: "Suppléments", autre: "Autres" };
+const r2 = v => Math.round((+v || 0) * 100) / 100;
+const isoJ = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+const frDate = iso => iso ? String(iso).slice(0, 10).split("-").reverse().join("/") : "";
+function compteLigne(l){ const a = S.params.compta.affectation || {}; return l.compte || a[l.categorie] || a.autre || "706"; }
+function totaux(lignes){
+  const t = { ht: 0, tva: {}, ttc: 0 };
+  (lignes || []).forEach(l => { const m = r2(l.montantHt), k = String(l.tva == null ? "20" : l.tva); t.ht = r2(t.ht + m); t.tva[k] = t.tva[k] || { base: 0, montant: 0 }; t.tva[k].base = r2(t.tva[k].base + m); });
+  Object.keys(t.tva).forEach(k => { t.tva[k].montant = r2(t.tva[k].base * Number(k) / 100); });
+  t.ttc = r2(t.ht + Object.values(t.tva).reduce((s, x) => s + x.montant, 0));
+  return t;
+}
+function echeanceDe(iso, cond){
+  const d = new Date(iso + "T12:00:00"), plus = n => { d.setDate(d.getDate() + n); }, fdm = () => { d.setMonth(d.getMonth() + 1, 0); };
+  if(cond === "j30") plus(30); else if(cond === "j60") plus(60); else if(cond === "j30fdm"){ plus(30); fdm(); } else if(cond === "j45fdm"){ plus(45); fdm(); }
+  return isoJ(d);
+}
+function clientInstantane(code){
+  const c = S.clients.find(x => x.code === code) || {}, f = facDe(code) || {}, fa = f.adresseFacturation, m = S.params.mentions;
+  return { code, nom: c.nom || code, adresse1: fa ? fa.adresse1 : (c.adresse1 || ""), adresse2: fa ? "" : (c.adresse2 || ""), cp: fa ? fa.cp : (c.cp || ""), ville: fa ? fa.ville : (c.ville || ""),
+    siren: f.siren || sirenDe(c), tvaIntra: f.tvaIntra || c.tva || tvaDepuisSiren(f.siren || sirenDe(c)), compte: f.compte || compteClient(c.code ? c : { code }), conditions: f.conditions || m.conditionsDefaut, mode: f.mode || m.modeDefaut, emails: f.emailFacturation || c.email || "" };
+}
+function controlesEmission(f){
+  const bloq = [], avert = [], s = S.params.societe, cl = clientInstantane(f.clientCode);
+  if(!s.raisonSociale || !s.siren || !s.adresse1 || !s.cp || !s.ville) bloq.push("Coordonnées de la société incomplètes (raison sociale, SIREN, adresse) : Société et mentions.");
+  if(!s.tvaIntra) bloq.push("N° de TVA intracommunautaire de la société manquant.");
+  if(!cl.nom || !cl.adresse1 || !cl.cp || !cl.ville) bloq.push("Adresse du client incomplète : à compléter dans sa fiche (Gestion Dépôt) ou en adresse de facturation (Clients).");
+  if(!(f.lignes || []).length) bloq.push("Aucune ligne.");
+  if((f.lignes || []).some(l => !(Number(l.montantHt) >= 0))) bloq.push("Un montant de ligne est invalide.");
+  const obligation2027 = isoJ(new Date()) >= "2027-09-01";
+  if(!cl.siren) (obligation2027 ? bloq : avert).push("SIREN du client manquant" + (obligation2027 ? "" : " (obligatoire sur les factures à partir du 1er septembre 2027)") + ".");
+  if(!cl.emails) avert.push("Pas d'e-mail de facturation pour ce client.");
+  if(!s.iban && cl.mode === "virement") avert.push("IBAN de la société absent : il ne sera pas imprimé.");
+  return { bloq, avert, client: cl };
+}
+const numeroFmt = (x, annee, n) => x.prefixe + "-" + (x.annuel ? annee + "-" : "") + String(n).padStart(x.chiffres || 5, "0");
+
+/* ---------- liste ---------- */
+function vueFactures(){
+  const onglet = S.fOnglet || "brouillons", q = (S.fFiltre || "").toLowerCase();
+  const listes = { brouillons: S.factures.filter(f => f.statut === "brouillon"), emises: S.factures.filter(f => f.statut === "emise" && f.type === "FA"), avoirs: S.factures.filter(f => f.type === "AV") };
+  const l = listes[onglet].filter(f => !q || [f.numero, f.clientNom, f.lot, (f.bls || []).join(" ")].join(" ").toLowerCase().includes(q))
+    .sort((a, b) => String(b.numero || b.creeLe || "").localeCompare(String(a.numero || a.creeLe || "")));
+  const sel = S.factures.find(f => f.id === S.selFacture);
+  const bt = (k, lib) => '<button class="btn' + (onglet === k ? " primary" : "") + '" data-fonglet="' + k + '">' + lib + ' (' + listes[k].length + ')</button>';
+  return (sel ? ficheFacture(sel) : "") + '<div class="card"><h2>🧾 Factures de l\'agence ' + esc(S.agence) + '</h2>' +
+    '<p class="hint">Les brouillons viennent de <b>Livraisons › Préparation facturation</b> (« Facturer »). Un administrateur les valide : le numéro légal est attribué à ce moment, et la facture ne se modifie plus (correction par avoir).</p>' +
+    '<div class="row" style="margin-bottom:10px;">' + bt("brouillons", "📝 Brouillons") + bt("emises", "✅ Émises") + bt("avoirs", "↩ Avoirs") +
+    '<input id="fFiltre" placeholder="N°, client, BL…" value="' + esc(S.fFiltre || "") + '" style="flex:1;min-width:160px;padding:9px;border:1px solid var(--line-strong);border-radius:9px;"></div>' +
+    '<table><thead><tr><th>' + (onglet === "brouillons" ? "Lot" : "N°") + '</th><th>Date</th><th>Client</th><th>BL</th><th style="text-align:right;">HT</th><th style="text-align:right;">TTC</th><th></th></tr></thead><tbody>' +
+    l.map(f => { const t = f.totaux || totaux(f.lignes);
+      return '<tr class="clic" data-facture="' + esc(f.id) + '"' + (f.id === S.selFacture ? ' style="background:var(--accent-light);"' : "") + '><td><b>' + esc(f.numero || f.lot || f.id) + '</b>' + (f.type === "AV" ? ' <span class="badge b-warn">avoir</span>' : "") + '</td><td>' + esc(frDate(f.dateFacture || f.creeLe)) + '</td><td>' + esc(f.clientNom || f.clientCode) + '</td><td>' + (f.bls || []).length + '</td>' +
+        '<td style="text-align:right;">' + eur(t.ht) + '</td><td style="text-align:right;">' + eur(t.ttc) + '</td><td>' + (f.statut === "brouillon" ? '<span class="badge b-warn">brouillon</span>' : '<span class="badge b-ok">émis</span>') + ((f.avoirs || []).length ? ' <span class="badge b-off">avoir</span>' : "") + '</td></tr>'; }).join("") +
+    (l.length ? "" : '<tr><td colspan="7" class="hint">Rien ici.</td></tr>') + '</tbody></table></div>';
+}
+function ficheFacture(f){
+  const brouillon = f.statut === "brouillon", av = f.type === "AV", t = brouillon ? totaux(f.lignes) : (f.totaux || totaux(f.lignes));
+  const ctl = brouillon ? controlesEmission(f) : null, cl = brouillon ? ctl.client : (f.client || {});
+  const editable = brouillon && av;
+  const lignes = (f.lignes || []).map((l, i) => '<tr><td>' + esc(l.designation) + (l.dateLivraison ? '<br><span class="hint" style="margin:0;">livré le ' + esc(frDate(l.dateLivraison)) + '</span>' : "") + '</td>' +
+    '<td>' + esc(CATEGORIES[l.categorie] || l.categorie || "") + '<br><span class="hint" style="margin:0;">' + esc(brouillon ? compteLigne(l) : (l.compte || "")) + '</span></td>' +
+    (editable ? '<td><input class="fl-qte" data-i="' + i + '" value="' + fr(l.qte) + '" style="width:60px;padding:5px;border:1px solid var(--line-strong);border-radius:6px;"></td><td><input class="fl-pu" data-i="' + i + '" value="' + fr(l.puHt) + '" style="width:90px;padding:5px;border:1px solid var(--line-strong);border-radius:6px;"></td>'
+      : '<td>' + fr(l.qte) + '</td><td style="text-align:right;">' + eur(l.puHt) + '</td>') +
+    '<td style="text-align:right;">' + eur(r2(l.montantHt)) + '</td><td>' + fr(Number(l.tva)) + ' %</td>' + (editable ? '<td><button class="btn danger fl-suppr" data-i="' + i + '" style="padding:3px 8px;">✕</button></td>' : "") + '</tr>').join("");
+  const titre = av ? (brouillon ? "Avoir en préparation" : "Avoir " + f.numero) : (brouillon ? "Brouillon de facture – lot " + f.lot : "Facture " + f.numero);
+  return '<div class="card" style="border:2px solid var(--accent);"><h2>' + esc(titre) + '</h2>' +
+    '<p class="hint">' + esc(cl.nom || f.clientNom) + ' (' + esc(f.clientCode) + ')' + (f.periode && f.periode.libelle ? ' · période : ' + esc(f.periode.libelle) : "") + (av && f.avoirDe ? ' · sur la facture ' + esc(f.avoirDe.numero) : "") +
+    (brouillon ? ' · créé le ' + esc(new Date(f.creeLe).toLocaleString("fr-FR")) + ' par ' + esc(f.creePar || "?") : ' · émis le ' + esc(frDate(f.dateFacture)) + ' par ' + esc(f.emisePar || "?") + ' · échéance ' + esc(frDate(f.echeance))) + '</p>' +
+    (ctl && ctl.bloq.length ? '<div class="alerte err">⛔ Validation impossible :<br>• ' + ctl.bloq.map(esc).join("<br>• ") + '</div>' : "") +
+    (ctl && ctl.avert.length ? '<div class="alerte">⚠ ' + ctl.avert.map(esc).join("<br>⚠ ") + '</div>' : "") +
+    '<table><thead><tr><th>Désignation</th><th>Nature / compte</th><th>Qté</th><th style="text-align:right;">PU HT</th><th style="text-align:right;">Montant HT</th><th>TVA</th>' + (editable ? "<th></th>" : "") + '</tr></thead><tbody>' + lignes + '</tbody></table>' +
+    '<div style="display:flex;justify-content:flex-end;margin-top:10px;"><table style="width:auto;min-width:280px;"><tbody><tr><td>Total HT</td><td style="text-align:right;"><b>' + eur(t.ht) + '</b></td></tr>' +
+    Object.keys(t.tva).map(k => '<tr><td>TVA ' + fr(Number(k)) + ' % sur ' + eur(t.tva[k].base) + '</td><td style="text-align:right;">' + eur(t.tva[k].montant) + '</td></tr>').join("") +
+    '<tr><td><b>Total TTC</b></td><td style="text-align:right;"><b>' + eur(t.ttc) + '</b></td></tr></tbody></table></div>' +
+    '<div class="row" style="margin-top:12px;">' +
+    (brouillon ? '<button class="btn primary" id="fValider"' + (ctl.bloq.length || !S.admin ? " disabled" : "") + ' title="' + (S.admin ? "" : "Réservé à un administrateur") + '">✅ Valider et numéroter</button>' + (editable ? '<button class="btn" id="fSauverAvoir">Enregistrer les lignes</button>' : "") + '<button class="btn" id="fApercu">👁 Aperçu PDF</button><button class="btn danger" id="fSupprBrouillon">Supprimer le brouillon</button>'
+      : '<button class="btn primary" id="fPdf">📄 Télécharger le PDF</button>' + (!av && S.admin && !(f.avoirs || []).some(a => a.total) ? '<button class="btn" id="fAvoir">↩ Créer un avoir</button>' : "")) +
+    '<button class="btn" id="fFermer">Fermer</button></div>' +
+    ((f.avoirs || []).length ? '<p class="hint" style="margin-top:8px;">Avoir(s) : ' + f.avoirs.map(a => esc(a.numero) + ' (' + eur(a.ht) + ' HT)').join(", ") + '</p>' : "") +
+    '<div class="msg" id="msgFacture"></div></div>';
+}
+
+/* ---------- émission (transaction : compteur + facture) ---------- */
+async function emettre(f){
+  const type = f.type === "AV" ? "AV" : "FA", ctl = controlesEmission(f);
+  if(ctl.bloq.length) return msg("msgFacture", ctl.bloq[0]);
+  let N = JSON.parse(JSON.stringify(S.params.numerotation[type]));
+  if(!N.confirme){
+    const rep = prompt("Première " + (type === "AV" ? "émission d'un avoir" : "facture émise par le TMS") + ".\nQuel numéro doit-elle porter ? (le numéro qui suit ton dernier document EBP)\n\nAperçu : " + numeroFmt(N, new Date().getFullYear(), N.prochain), String(N.prochain));
+    if(rep === null) return;
+    const n = parseInt(rep, 10); if(!(n >= 1 && n < Math.pow(10, N.chiffres))) return msg("msgFacture", "Numéro de départ invalide.");
+    N.prochain = n; N.confirme = true;
+    const nn = Object.assign({}, S.params.numerotation, { [type]: N }); await sauverParams({ numerotation: nn });
+  }
+  const t = totaux(f.lignes), annee = new Date().getFullYear();
+  if(!confirm((type === "AV" ? "Émettre l'avoir" : "Valider la facture") + " de " + ctl.client.nom + " pour " + eur(t.ttc) + " TTC ?\n\nLe numéro légal est attribué maintenant ; le document ne pourra plus être modifié.")) return;
+  const date = isoJ(new Date()), soc = JSON.parse(JSON.stringify(S.params.societe)), men = JSON.parse(JSON.stringify(S.params.mentions));
+  const lignes = f.lignes.map(l => Object.assign({}, l, { montantHt: r2(l.montantHt), compte: compteLigne(l) }));
+  let numero = "";
+  try{
+    await runTransaction(db, async tx => {
+      const cRef = doc(db, "stls_facturation", "compteurs"), fRef = doc(db, "stls_factures", f.id);
+      const cs = await tx.get(cRef), fs = await tx.get(fRef);
+      if(!fs.exists() || fs.data().statut !== "brouillon") throw new Error("déjà émis ou supprimé");
+      const cpt = (cs.exists() ? cs.data() : {})[type] || { annee, prochain: N.prochain };
+      let n = cpt.prochain; if(N.annuel && cpt.annee !== annee) n = (cs.exists() && (cs.data() || {})[type]) ? 1 : N.prochain;
+      numero = numeroFmt(N, annee, n);
+      tx.set(cRef, { [type]: { annee, prochain: n + 1, dernier: numero, le: new Date().toISOString() } }, { merge: true });
+      tx.update(fRef, { statut: "emise", numero, dateFacture: date, echeance: echeanceDe(date, ctl.client.conditions), client: ctl.client, societe: soc, mentions: men, lignes, totaux: t, emiseLe: new Date().toISOString(), emisePar: qui() });
+    });
+  }catch(e){ console.error(e); return msg("msgFacture", "Émission refusée (" + (e.code || e.message || "erreur") + ")" + (e.code === "permission-denied" ? " : publie les règles Firestore v39." : "")); }
+  if(!S.params.numerotation[type].verrouille) await sauverParams({ numerotation: Object.assign({}, S.params.numerotation, { [type]: Object.assign({}, S.params.numerotation[type], { verrouille: true, confirme: true }) }) });
+  // traces sur les BL (Livraisons) et sur la facture d'origine d'un avoir
+  try{
+    if(type === "FA") for(const bl of f.bls || []) await updateDoc(doc(db, "stls_depot", "agency_" + f.agence, "bonsLivraison", bl), { "facturation.factureNumero": numero, "facturation.factureId": f.id });
+    if(type === "AV" && f.avoirDe){
+      await updateDoc(doc(db, "stls_factures", f.avoirDe.id), { avoirs: arrayUnion({ id: f.id, numero, ht: t.ht, ttc: t.ttc, total: !!f.avoirTotal }) });
+      if(f.remettreBL) for(const bl of f.bls || []) await updateDoc(doc(db, "stls_depot", "agency_" + f.agence, "bonsLivraison", bl), { "facturation.statut": "a_facturer", "facturation.lot": deleteField(), "facturation.factureNumero": deleteField(), "facturation.factureId": deleteField(), "facturation.avoirNumero": numero });
+    }
+  }catch(e){ console.error("traces", e); toast("Document émis, mais la trace sur les BL n'a pas pu être écrite (" + (e.code || "erreur") + ").", 6000); }
+  toast((type === "AV" ? "Avoir " : "Facture ") + numero + " émis");
+  const emise = S.factures.find(x => x.id === f.id);
+  setTimeout(() => { const x = S.factures.find(y => y.id === f.id); if(x && x.statut === "emise") pdfFacture(x); }, 600);
+}
+async function supprimerBrouillon(f){
+  const av = f.type === "AV";
+  if(!confirm("Supprimer ce brouillon ?" + (av ? "" : "\n\nLes " + (f.bls || []).length + " BL repassent « à facturer » dans Livraisons (statut 50)."))) return;
+  try{
+    if(!av) for(const bl of f.bls || []) await updateDoc(doc(db, "stls_depot", "agency_" + f.agence, "bonsLivraison", bl), { "facturation.statut": "a_facturer", "facturation.lot": deleteField(), "facturation.factureeLe": deleteField(), "facturation.facturePar": deleteField() });
+    await deleteDoc(doc(db, "stls_factures", f.id)); S.selFacture = ""; render(); toast("Brouillon supprimé");
+  }catch(e){ console.error(e); msg("msgFacture", "Suppression refusée (" + (e.code || "erreur") + ")"); }
+}
+async function creerAvoir(f){
+  if(!confirm("Créer un avoir sur la facture " + f.numero + " ?\n\nL'avoir reprend toutes les lignes ; tu pourras réduire les montants (avoir partiel) avant de l'émettre.")) return;
+  const remettre = confirm("Remettre les " + (f.bls || []).length + " BL « à facturer » quand l'avoir sera émis (pour les refacturer correctement) ?\n\nOK = oui · Annuler = non");
+  const id = "AV-" + f.id + "-" + Date.now().toString(36);
+  const d = { id, type: "AV", statut: "brouillon", source: "avoir", agence: f.agence, clientCode: f.clientCode, clientNom: f.clientNom, periode: f.periode || null, bls: f.bls || [], lot: f.lot || "",
+    lignes: (f.lignes || []).map(l => Object.assign({}, l)), avoirDe: { id: f.id, numero: f.numero, date: f.dateFacture }, avoirTotal: true, remettreBL: remettre, creeLe: new Date().toISOString(), creePar: qui() };
+  try{ await setDoc(doc(db, "stls_factures", id), d); S.selFacture = id; S.fOnglet = "avoirs"; render(); toast("Avoir en préparation : vérifie les lignes puis émets-le"); }
+  catch(e){ console.error(e); msg("msgFacture", "Création refusée (" + (e.code || "erreur") + ")"); }
+}
+async function sauverLignesAvoir(f){
+  const L = f.lignes.map(l => Object.assign({}, l));
+  document.querySelectorAll(".fl-qte").forEach(i => { L[+i.dataset.i].qte = num(i.value); });
+  document.querySelectorAll(".fl-pu").forEach(i => { L[+i.dataset.i].puHt = num(i.value); });
+  for(const l of L){ if(!(l.qte >= 0) || !(l.puHt >= 0)) return msg("msgFacture", "Quantité ou prix invalide."); l.montantHt = r2(l.qte * l.puHt); }
+  const orig = S.factures.find(x => x.id === (f.avoirDe || {}).id), tO = orig ? (orig.totaux || totaux(orig.lignes)).ht : Infinity, tA = totaux(L).ht;
+  if(tA > tO + 0.001) return msg("msgFacture", "L'avoir ne peut pas dépasser la facture d'origine (" + eur(tO) + " HT).");
+  try{ await updateDoc(doc(db, "stls_factures", f.id), { lignes: L, avoirTotal: Math.abs(tA - tO) < 0.005 }); msg("msgFacture", "✓ Lignes enregistrées.", true); }
+  catch(e){ msg("msgFacture", "Enregistrement refusé (" + (e.code || "erreur") + ")"); }
+}
+
+/* ---------- PDF ---------- */
+function pdfFacture(f){
+  if(!window.jspdf) return toast("Générateur PDF indisponible (connexion ?)");
+  const brouillon = f.statut === "brouillon", av = f.type === "AV";
+  const s = brouillon ? S.params.societe : (f.societe || {}), m = brouillon ? S.params.mentions : (f.mentions || {}), cl = brouillon ? clientInstantane(f.clientCode) : (f.client || {});
+  const lignes = brouillon ? f.lignes.map(l => Object.assign({}, l, { compte: compteLigne(l) })) : f.lignes, t = brouillon ? totaux(lignes) : f.totaux;
+  const date = brouillon ? isoJ(new Date()) : f.dateFacture, ech = brouillon ? echeanceDe(date, cl.conditions) : f.echeance;
+  const { jsPDF } = window.jspdf, d = new jsPDF({ unit: "mm", format: "a4" }), e2 = v => (r2(v)).toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " €";
+  const W = 210, M = 14; let y = 14, page = 1;
+  const pied = () => {
+    d.setFontSize(7); d.setTextColor(110);
+    const leg = [s.raisonSociale, s.formeJuridique ? s.formeJuridique + (s.capital ? " au capital de " + s.capital + " €" : "") : "", s.rcs, s.siren ? "SIREN " + s.siren : "", s.tvaIntra ? "TVA " + s.tvaIntra : "", s.ape ? "APE " + s.ape : ""].filter(Boolean).join(" · ");
+    d.text(d.splitTextToSize(leg, W - 2 * M), W / 2, 289, { align: "center" }); d.text("Page " + page, W - M, 293, { align: "right" }); d.setTextColor(0);
+  };
+  const entete = () => {
+    if(brouillon){ d.setTextColor(230); d.setFontSize(60); d.text("BROUILLON", W / 2, 160, { align: "center", angle: 30 }); d.setTextColor(0); }
+    let yl = 14;
+    if(s.logo){ try{ const p = d.getImageProperties(s.logo), h = 18, w = Math.min(60, p.width * h / p.height); d.addImage(s.logo, s.logo.indexOf("image/png") > 0 ? "PNG" : "JPEG", M, yl, w, h); yl += 21; }catch(e){} }
+    d.setFont("helvetica", "bold"); d.setFontSize(12); d.text(s.raisonSociale || "", M, yl + 2); d.setFont("helvetica", "normal"); d.setFontSize(8.5);
+    d.text([s.adresse1, s.adresse2, [s.cp, s.ville].filter(Boolean).join(" "), [s.tel, s.email].filter(Boolean).join(" · ")].filter(Boolean), M, yl + 7);
+    d.setFont("helvetica", "bold"); d.setFontSize(18); d.text(av ? "AVOIR" : "FACTURE", W - M, 20, { align: "right" });
+    d.setFontSize(10); d.text(brouillon ? "Brouillon – sans valeur" : "N° " + f.numero, W - M, 27, { align: "right" }); d.setFont("helvetica", "normal"); d.setFontSize(9);
+    d.text(["Date : " + frDate(date), av ? "" : "Échéance : " + frDate(ech), "Code client : " + (cl.code || f.clientCode)].filter(Boolean), W - M, 33, { align: "right" });
+    const bx = 112, by = 48; d.setDrawColor(180); d.roundedRect(bx, by, W - M - bx, 34, 2, 2); d.setDrawColor(0);
+    d.setFont("helvetica", "bold"); d.setFontSize(10.5); d.text(d.splitTextToSize(cl.nom || "", W - M - bx - 8), bx + 4, by + 7); d.setFont("helvetica", "normal"); d.setFontSize(9);
+    d.text([cl.adresse1, cl.adresse2, [cl.cp, cl.ville].filter(Boolean).join(" "), cl.siren ? "SIREN " + cl.siren : "", cl.tvaIntra ? "TVA " + cl.tvaIntra : ""].filter(Boolean), bx + 4, by + 13);
+    y = 88;
+    const ref = [av && f.avoirDe ? "Avoir sur la facture n° " + f.avoirDe.numero + " du " + frDate(f.avoirDe.date) : "", f.periode && f.periode.libelle ? "Période : " + f.periode.libelle : "", f.lot ? "Réf. : " + f.lot : "", "Nature de l'opération : prestations de services"].filter(Boolean).join("   ·   ");
+    d.setFontSize(8.5); d.text(d.splitTextToSize(ref, W - 2 * M), M, y); y += 7;
+    d.setFillColor(235, 238, 232); d.rect(M, y - 4, W - 2 * M, 7, "F"); d.setFont("helvetica", "bold"); d.setFontSize(8.5);
+    d.text("Désignation", M + 2, y); d.text("Qté", 140, y, { align: "right" }); d.text("PU HT", 160, y, { align: "right" }); d.text("Montant HT", 184, y, { align: "right" }); d.text("TVA", W - M - 1, y, { align: "right" });
+    d.setFont("helvetica", "normal"); y += 6;
+  };
+  entete();
+  lignes.forEach(l => {
+    const txt = d.splitTextToSize(l.designation + (l.dateLivraison ? " (livré le " + frDate(l.dateLivraison) + ")" : ""), 108), h = txt.length * 3.8 + 1.5;
+    if(y + h > 262){ pied(); d.addPage(); page++; entete(); }
+    d.text(txt, M + 2, y); d.text(fr(r2(l.qte)), 140, y, { align: "right" }); d.text(e2(l.puHt), 160, y, { align: "right" }); d.text(e2(l.montantHt), 184, y, { align: "right" }); d.text(fr(Number(l.tva)) + " %", W - M - 1, y, { align: "right" });
+    y += h; d.setDrawColor(225); d.line(M, y - 2.6, W - M, y - 2.6); d.setDrawColor(0);
+  });
+  const nT = 2 + Object.keys(t.tva).length;
+  if(y + nT * 6 + 48 > 285){ pied(); d.addPage(); page++; y = 20; }
+  y += 3; const tx = 122;
+  const lt = (a, b, gras) => { d.setFont("helvetica", gras ? "bold" : "normal"); d.text(a, tx, y); d.text(b, W - M - 1, y, { align: "right" }); y += 6; };
+  lt("Total HT", e2(t.ht)); Object.keys(t.tva).forEach(k => lt("TVA " + fr(Number(k)) + " % (base " + e2(t.tva[k].base) + ")", e2(t.tva[k].montant)));
+  d.setDrawColor(120); d.line(tx, y - 4, W - M, y - 4); lt(av ? "Total TTC de l'avoir" : "Net à payer TTC", e2(t.ttc), true); d.setFont("helvetica", "normal");
+  y += 4; d.setFontSize(8);
+  const cond = av ? ["Avoir à déduire de vos prochains règlements ou remboursé sur demande."] : [
+    "Conditions de paiement : " + (CONDITIONS[cl.conditions] || "") + (ech ? " – échéance le " + frDate(ech) : "") + " · Règlement par " + (MODES[cl.mode] || "").toLowerCase() + ".",
+    s.iban ? "IBAN " + s.iban.replace(/(.{4})/g, "$1 ").trim() + (s.bic ? " · BIC " + s.bic : "") + (s.banque ? " · " + s.banque : "") : "",
+    m.penalites || "", "Indemnité forfaitaire pour frais de recouvrement en cas de retard : " + (m.indemnite || 40) + " €.", m.escompte || ""];
+  if(m.tvaSurDebits) cond.push("Option pour le paiement de la TVA d'après les débits.");
+  if(m.mentionLibre) cond.push(m.mentionLibre);
+  d.text(d.splitTextToSize(cond.filter(Boolean).join("\n"), W - 2 * M), M, y);
+  pied();
+  const nom = (brouillon ? "brouillon-" + (f.lot || f.id) : f.numero) + " - " + (cl.nom || f.clientCode);
+  const a = document.createElement("a"); a.href = URL.createObjectURL(d.output("blob")); a.download = nom.replace(/[\\/:*?"<>|]+/g, " ") + ".pdf"; document.body.appendChild(a); a.click(); a.remove();
+}
+
 /* ---------- enregistrement des paramètres ---------- */
 const qui = () => (S.compte && (S.compte.name || S.compte.email)) || (S.me && S.me.email) || "";
 function msg(id, t, ok){ const e = $("#" + id); if(e){ e.textContent = t; e.className = "msg " + (ok ? "ok" : "err"); } return false; }
@@ -403,12 +628,23 @@ $("#vue").addEventListener("click", ev => {
   if(id === "btnArticle") return enregistrerArticle();
   if(id === "btnArticleFermer"){ S.selArticle = null; return render(); }
   if(id === "btnArticleSuppr") return supprimerArticle();
+  if(t.dataset.fonglet){ S.fOnglet = t.dataset.fonglet; S.selFacture = ""; return render(); }
+  const fsel = S.factures.find(x => x.id === S.selFacture);
+  if(id === "fFermer"){ S.selFacture = ""; return render(); }
+  if(fsel && id === "fValider") return emettre(fsel);
+  if(fsel && (id === "fApercu" || id === "fPdf")) return pdfFacture(fsel);
+  if(fsel && id === "fSupprBrouillon") return supprimerBrouillon(fsel);
+  if(fsel && id === "fAvoir") return creerAvoir(fsel);
+  if(fsel && id === "fSauverAvoir") return sauverLignesAvoir(fsel);
+  if(fsel && t.classList.contains("fl-suppr")){ const L = fsel.lignes.filter((x, i) => i !== +t.dataset.i); if(!L.length) return msg("msgFacture", "Un avoir garde au moins une ligne."); fsel.lignes = L; return render(); }
   const tr = t.closest("tr.clic"); if(!tr) return;
   if(tr.dataset.client){ S.selClient = tr.dataset.client; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  if(tr.dataset.facture){ S.selFacture = tr.dataset.facture; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
   if(tr.dataset.article){ S.selArticle = JSON.parse(JSON.stringify(S.articles.find(x => x.code === tr.dataset.article))); render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
 });
 $("#vue").addEventListener("input", ev => {
   const t = ev.target;
+  if(t.id === "fFiltre"){ S.fFiltre = t.value; const pos = t.selectionStart; render(); const f = $("#fFiltre"); f.focus(); f.setSelectionRange(pos, pos); return; }
   if(t.id === "filtreClients"){ S.filtre = t.value; const pos = t.selectionStart; render(); const f = $("#filtreClients"); f.focus(); f.setSelectionRange(pos, pos); return; }
   const m = t.id && t.id.match(/^n-(FA|AV|DE)-/);
   if(m){ const k = m[1], x = { prefixe: ($("#n-" + k + "-prefixe").value || "").toUpperCase(), annuel: $("#n-" + k + "-annuel").checked, chiffres: parseInt($("#n-" + k + "-chiffres").value, 10) || 5, prochain: parseInt($("#n-" + k + "-prochain").value, 10) || 1 }; $("#n-" + k + "-apercu").textContent = numeroApercuAvec(x); }
@@ -429,6 +665,10 @@ function ecouterAgence(){
   ecouteAgence.push(onSnapshot(doc(db, "stls_depot", "agency_" + S.agence), s => {
     S.clients = ((s.exists() && s.data().clients) || []).filter(c => c && c.code && c.actif !== false).map(c => Object.assign({}, c, { nom: c.nom || c.nomEntreprise || c.code })).sort((a, b) => a.nom.localeCompare(b.nom, "fr")); render();
   }, e => { console.error(e); S.clients = []; render(); toast("Clients de l'agence illisibles (" + (e.code || "erreur") + ")"); }));
+  ecouteAgence.push(onSnapshot(query(collection(db, "stls_factures"), where("agence", "==", S.agence)), s => {
+    S.factures = s.docs.map(d => d.data());
+    const a = document.activeElement; if(!(a && a.closest && a.closest("#vue") && (a.tagName === "INPUT" || a.tagName === "TEXTAREA"))) render(); else tuiles();
+  }, e => { console.error(e); if(e.code === "permission-denied") toast("Factures : accès refusé, publie les règles Firestore v39.", 7000); }));
   ecouteAgence.push(onSnapshot(query(collection(db, "stls_facturation_clients"), where("agence", "==", S.agence)), s => {
     S.facClients = {}; s.docs.forEach(d => { S.facClients[d.id] = d.data(); }); render();
   }, e => { console.error(e); if(e.code === "permission-denied") toast("Accès refusé : publie les règles Firestore v38.", 7000); }));
@@ -466,7 +706,7 @@ onAuthStateChanged(auth, user => {
   if(!user){ $("#login").hidden = false; $("#app").hidden = true; return; }
   $("#login").hidden = true; $("#app").hidden = false; $("#who").textContent = user.email; demarrer(user);
 });
-window.__fact = { S, render, numeroApercu, tvaDepuisSiren, fusion };   // tests
+window.__fact = { S, render, numeroApercu, tvaDepuisSiren, fusion, totaux, echeanceDe, emettre, pdfFacture };   // tests
 </script>
 </body>
 </html>
