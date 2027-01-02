@@ -697,7 +697,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0143';
+var APP_VERSION = '2026.0144';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -1499,7 +1499,7 @@ function renderBLManagePanel(numero, boxId){
   html = '<div class="blv-seg" data-numero="'+escapeHtml(numero)+'" style="display:flex;gap:6px;margin:0 0 12px;padding:4px;background:#f1f3f1;border-radius:12px;">'+
       '<button type="button" class="blv-btn" data-vue="modif" style="flex:1;border:0;border-radius:9px;padding:9px 10px;font-weight:700;font-size:14px;cursor:pointer;'+(vue === 'modif' ? 'background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12);color:var(--ink);' : 'background:transparent;color:var(--ink-soft);')+'">✏️ Modification</button>'+
       '<button type="button" class="blv-btn" data-vue="fact" style="flex:1;border:0;border-radius:9px;padding:9px 10px;font-weight:700;font-size:14px;cursor:pointer;'+(vue === 'fact' ? 'background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12);color:var(--ink);' : 'background:transparent;color:var(--ink-soft);')+'">💶 Facturation'+pastille+'</button></div>'+
-    '<div class="blv-zone" data-vue="modif"'+(vue === 'modif' ? '' : ' style="display:none;"')+'>'+html+'<div id="bl-cr-'+numero+'"></div><div id="bl-retour-'+numero+'"></div></div>'+
+    '<div class="blv-zone" data-vue="modif"'+(vue === 'modif' ? '' : ' style="display:none;"')+'>'+html+'<div id="bl-lap-'+numero+'"></div><div id="bl-cr-'+numero+'"></div><div id="bl-retour-'+numero+'"></div></div>'+
     '<div class="blv-zone" data-vue="fact"'+(vue === 'fact' ? '' : ' style="display:none;"')+'><div id="bl-fact-'+numero+'"></div></div>';
   html += '<div id="bl-suivicl-'+numero+'">'+suiviClientHtml(numero)+'</div>';
   html += '<div id="bl-actions-'+numero+'" style="margin-top:14px;"></div>';
@@ -1510,6 +1510,7 @@ function renderBLManagePanel(numero, boxId){
   majTempsPanneauBL(numero);
   retourBrouillons[numero] = null;
   renderBLFacturation(numero);
+  renderBLLap(numero);
   renderBLCr(numero);
   renderBLRetour(numero);
   box.style.display = 'block';
@@ -1909,6 +1910,40 @@ function crDuBL(b){
     tot += +x.montant; det.push({ commande: factRec[id].labelNumber || id, montant: +x.montant, ordre: x.ordreLibelle || 'STLS' });
     (x.modes || []).forEach(function(m){ if(modes.indexOf(m) < 0) modes.push(m); }); var o = x.ordreLibelle || 'STLS'; if(ordres.indexOf(o) < 0) ordres.push(o); });
   return tot > 0 ? { montant: Math.round(tot * 100) / 100, modes: modes, ordreLibelle: ordres.join(' / '), detail: det, source:'commandes' } : null;
+}
+// ---------- tarif Lapeyre d'un BL (valeur marchandise, km, étages…) : modifiable même quand le BL est déjà dans une tournée ----------
+function renderBLLap(numero){
+  var el = document.getElementById('bl-lap-'+numero), b = state.bons.find(function(x){ return x.numero===numero; }); if(!el || !b) return;
+  if(!b.tarifLapeyre){ el.innerHTML = ''; return; }
+  var t = b.tarifLapeyre, manque = t.statut === 'incomplet';
+  var ch = function(k, lib, v, mode){ return '<div class="field" style="margin-bottom:6px;"><label style="font-size:11.5px;">'+lib+'</label><input type="text" class="lp-'+k+'" value="'+escapeHtml(v===null||v===undefined?'':String(v))+'" inputmode="'+mode+'" style="width:100%;padding:8px 10px;border:1px solid var(--line-strong);border-radius:8px;font-size:14px;background:#fff;"></div>'; };
+  el.innerHTML = '<div style="margin-top:12px;padding:10px 12px;border:1px solid '+(manque ? '#e0b100' : 'var(--line)')+';background:'+(manque ? '#fffbea' : '#f6fbf8')+';border-radius:10px;">'+
+    '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><div style="flex:1;">'+lapResumeTarif(t)+'</div>'+
+    '<button type="button" class="btn '+(manque ? 'accent' : 'ghost')+' lp-ouvrir" style="width:auto;padding:5px 10px;font-size:12.5px;">✏️ '+(manque ? 'Compléter le tarif' : 'Modifier le tarif')+'</button></div>'+
+    '<div class="lp-form" style="display:'+(manque ? 'block' : 'none')+';margin-top:8px;">'+
+      '<div class="row2">'+ch('valeur', 'Valeur marchandise (€)', t.valeur, 'decimal')+ch('km', 'Distance magasin → client (km)', t.kmReel, 'decimal')+'</div>'+
+      '<div class="row2">'+ch('etages', 'Étages', t.etages, 'numeric')+ch('boites', 'Boîtes de carrelage', t.boites, 'numeric')+'</div>'+
+      '<label style="display:flex;gap:8px;align-items:center;font-weight:400;margin:0 0 8px;font-size:13px;"><input type="checkbox" class="lp-pc"'+(t.petitCamion?' checked':'')+' style="width:18px;height:18px;"> Petit camion sup</label>'+
+      '<div class="btn-row" style="gap:6px;"><button type="button" class="btn accent lp-ok" style="width:auto;">Recalculer et enregistrer</button></div>'+
+      '<p class="hint" style="margin:6px 0 0;">Recalculé avec la grille Lapeyre actuelle (Tarifs) et reporté aussi sur l\'enlèvement d\'origine.</p>'+
+    '</div></div>';
+  var q = function(x){ return el.querySelector(x); };
+  q('.lp-ouvrir').onclick = function(){ var f = q('.lp-form'); f.style.display = f.style.display === 'block' ? 'none' : 'block'; };
+  q('.lp-ok').onclick = async function(){
+    var btn = this; btn.disabled = true;
+    try{
+      await lapChargerGrille();
+      var ancien = b.tarifLapeyre || {}, now = new Date().toISOString(), km = lapNum(q('.lp-km').value);
+      var r = lapCalculerTarif(lapGrille, { valeur:q('.lp-valeur').value, km:q('.lp-km').value, etages:q('.lp-etages').value, boites:q('.lp-boites').value, petitCamion:q('.lp-pc').checked });
+      var tarif = Object.assign({}, ancien, r, { grilleMajLe:lapGrille.majLe||'', grilleParDefaut:!lapGrilleEnregistree, calculeLe:now, modifieLe:now, modifiePar:currentIdentity(),
+        distance:km!==ancien.kmReel ? { km:km, source:'manuel', calculeLe:now } : (ancien.distance||null) });
+      await saveBonPatch(numero, { tarifLapeyre:tarif });
+      var col = b.origineCollecte && (state.collectes||[]).find(function(x){ return x.numero===b.origineCollecte; });
+      if(col){ col.tarifLapeyre = tarif; if(fsReady() && collectesColRef) await collectesColRef.doc(col.numero).set({ tarifLapeyre:tarif }, { merge:true }); }
+      banner('BL '+numero+' : '+lapEur(tarif.aFacturerHt)+' HT à facturer'+(tarif.statut==='ok' ? '' : (tarif.statut==='sur_devis' ? ' (sur devis)' : ' (encore à compléter)')));
+      renderBLLap(numero); renderBLFacturation(numero); refreshAllBonLists();
+    }catch(e){ console.error('tarif Lapeyre BL', e); btn.disabled = false; banner('⚠ Tarif non enregistré ('+((e && e.code)||'erreur')+')'); }
+  };
 }
 // ---------- modification du contre-remboursement d'un BL (même dans une tournée envoyée : l'appli du chauffeur est mise à jour) ----------
 function renderBLCr(numero){
