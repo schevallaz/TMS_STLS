@@ -78,9 +78,10 @@ tr.clic{cursor:pointer;} tr.clic:hover td{background:#fafaf6;}
     <button class="tuile" data-vue="reglements"><span class="ic">💶</span><span class="tt">Règlements</span><span class="st">Encaissements, lettrage des factures</span></button>
     <button class="tuile" data-vue="echeances"><span class="ic">⏰</span><span class="tt">Échéances et relances</span><span class="nb" id="nb-retard"></span><span class="st">Balance âgée, relevés, relances</span></button>
     <button class="tuile" data-vue="stock"><span class="ic">🏷️</span><span class="tt">Stock marchandises</span><span class="nb" id="nb-stock"></span><span class="st">Articles MMP-83 suivis, mouvements</span></button>
+    <button class="tuile" data-vue="ecritures"><span class="ic">📒</span><span class="tt">Écritures et export</span><span class="st">Journaux VE et BP, fichier EBP, FEC</span></button>
     <button class="tuile" data-vue="societe"><span class="ic">🏢</span><span class="tt">Société et mentions</span><span class="st">Coordonnées, banque, mentions légales</span></button>
     <button class="tuile" data-vue="numeros"><span class="ic">🔢</span><span class="tt">Numérotation</span><span class="st">Factures, avoirs, devis</span></button>
-    <button class="tuile" data-vue="compta"><span class="ic">📒</span><span class="tt">Comptes et TVA</span><span class="st">Journaux, TVA, sous-comptes de vente</span></button>
+    <button class="tuile" data-vue="compta"><span class="ic">⚙️</span><span class="tt">Comptes et TVA</span><span class="st">Journaux, TVA, sous-comptes de vente</span></button>
     <button class="tuile" data-vue="clients"><span class="ic">👥</span><span class="tt">Clients</span><span class="nb" id="nb-clients"></span><span class="st">Compte 411, paiement, SIREN</span></button>
     <button class="tuile" data-vue="catalogue"><span class="ic">📦</span><span class="tt">Catalogue</span><span class="nb" id="nb-articles"></span><span class="st">Prestations et marchandises</span></button>
   </div>
@@ -97,7 +98,7 @@ tr.clic{cursor:pointer;} tr.clic:hover td{background:#fafaf6;}
              stls_facturation_articles/{code} (catalogue)
    Lecture : tout compte du TMS ; écriture : administrateur (règles Firestore v38).
    ============================================================ */
-const VERSION = "1.4 (E5)";
+const VERSION = "1.5 (E6)";
 const firebaseConfig = {
   apiKey: "AIzaSyDEOdOoZyWmKZyDDe6c83TBBiMQUF5z1Qk",
   authDomain: "gestion-depot-de9a4.firebaseapp.com",
@@ -136,7 +137,7 @@ const DEF = {
     DE: { prefixe: "DE", chiffres: 5, annuel: true, prochain: 1, confirme: false, verrouille: false }
   },
   compta: {
-    journalVentes: "VE", journalBanque: "BP", compteBanque: "5121", prefixeClient: "411", compteParticuliers: "411MMP83",
+    journalVentes: "VE", journalBanque: "BP", compteBanque: "5121", compteCaisse: "53", prefixeClient: "411", compteParticuliers: "411MMP83",
     tva: { "20": "4457111", "10": "4457112", "5.5": "4457113", "0": "" },
     comptesVente: [
       { compte: "7061", libelle: "Livraisons" }, { compte: "7062", libelle: "Stockage" }, { compte: "7063", libelle: "Emportés / réception SAV" },
@@ -150,7 +151,7 @@ const DEF = {
 const fusion = (d, v) => { const o = JSON.parse(JSON.stringify(d)); if(!v) return o; Object.keys(v).forEach(k => { o[k] = (o[k] && typeof o[k] === "object" && !Array.isArray(o[k]) && v[k] && typeof v[k] === "object" && !Array.isArray(v[k])) ? fusion(o[k], v[k]) : v[k]; }); return o; };
 
 /* ---------- état ---------- */
-const S = { me: null, compte: null, admin: false, agences: [], agence: "", params: fusion(DEF, null), paramsMaj: null, clients: [], facClients: {}, articles: [], factures: [], devis: [], devisEdit: null, reglements: [], mails: [], stock: [], catMMP: [], mvStock: {}, selStock: "", sFiltre: "", stockLu: null, rgEdit: null, selRg: "", rFiltre: "", echClient: "", mailEdit: null, dOnglet: "encours", dFiltre: "", vue: "factures", selClient: "", selArticle: null, selFacture: "", fOnglet: "brouillons", fFiltre: "", filtre: "" };
+const S = { me: null, compte: null, admin: false, agences: [], agence: "", params: fusion(DEF, null), paramsMaj: null, clients: [], facClients: {}, articles: [], factures: [], devis: [], devisEdit: null, reglements: [], mails: [], stock: [], catMMP: [], exports: [], eDu: "", eAu: "", eNouv: true, mvStock: {}, selStock: "", sFiltre: "", stockLu: null, rgEdit: null, selRg: "", rFiltre: "", echClient: "", mailEdit: null, dOnglet: "encours", dFiltre: "", vue: "factures", selClient: "", selArticle: null, selFacture: "", fOnglet: "brouillons", fFiltre: "", filtre: "" };
 let ecoutes = [];
 try{ const v = localStorage.getItem("stls-fact-vue"); if(v) S.vue = v; }catch(e){}
 
@@ -172,7 +173,7 @@ function tuiles(){
 }
 function render(){
   bandeau(); tuiles();
-  const v = { factures: vueFactures, devis: vueDevis, reglements: vueReglements, echeances: vueEcheances, stock: vueStock, societe: vueSociete, numeros: vueNumeros, compta: vueCompta, clients: vueClients, catalogue: vueCatalogue }[S.vue] || vueFactures;
+  const v = { factures: vueFactures, devis: vueDevis, reglements: vueReglements, echeances: vueEcheances, stock: vueStock, ecritures: vueEcritures, societe: vueSociete, numeros: vueNumeros, compta: vueCompta, clients: vueClients, catalogue: vueCatalogue }[S.vue] || vueFactures;
   $("#vue").innerHTML = composeur() + v();
   if(!S.admin) document.querySelectorAll("#vue [data-admin]").forEach(e => { e.disabled = true; });
 }
@@ -270,7 +271,7 @@ function vueCompta(){
   const c = S.params.compta;
   return '<div class="card"><h2>📒 Comptes, journaux et TVA</h2>' + maj() +
     '<p class="hint">Repris tels quels dans le fichier d\'import pour EBP Compta (journal des ventes : débit 411 client TTC, crédit TVA, crédit compte de vente HT).</p><div class="grid">' +
-    F("c-journalVentes", "Journal des ventes", c.journalVentes) + F("c-journalBanque", "Journal de banque", c.journalBanque) + F("c-compteBanque", "Compte de banque", c.compteBanque) +
+    F("c-journalVentes", "Journal des ventes", c.journalVentes) + F("c-journalBanque", "Journal de banque", c.journalBanque) + F("c-compteBanque", "Compte de banque", c.compteBanque) + F("c-compteCaisse", "Compte de caisse (espèces)", c.compteCaisse || "53") +
     F("c-prefixeClient", "Racine des comptes clients", c.prefixeClient, { aide: "Compte d'un client = racine + code client (ex. 411CL00145)." }) +
     F("c-compteParticuliers", "Compte commun des particuliers (MMP-83)", c.compteParticuliers || "411MMP83", { aide: "Toutes les ventes MMP-83 aux particuliers ; le nom du client est sur la facture et dans le libellé de l'écriture." }) + '</div>' +
     '<h3>TVA collectée par taux</h3><div class="grid">' + TAUX_TVA.map(t => F("c-tva-" + t.replace(".", "_"), "TVA " + fr(Number(t)) + " %", c.tva[t] || "", { ph: t === "0" ? "(pas de TVA)" : "" })).join("") + '</div>' +
@@ -284,9 +285,10 @@ function vueCompta(){
 }
 async function enregistrerCompta(){
   const v = id => (($("#" + id) || {}).value || "").trim();
-  const c = { journalVentes: v("c-journalVentes").toUpperCase(), journalBanque: v("c-journalBanque").toUpperCase(), compteBanque: v("c-compteBanque"), prefixeClient: v("c-prefixeClient"), compteParticuliers: v("c-compteParticuliers").toUpperCase(), tva: {}, comptesVente: [] };
+  const c = { journalVentes: v("c-journalVentes").toUpperCase(), journalBanque: v("c-journalBanque").toUpperCase(), compteBanque: v("c-compteBanque"), compteCaisse: v("c-compteCaisse"), prefixeClient: v("c-prefixeClient"), compteParticuliers: v("c-compteParticuliers").toUpperCase(), tva: {}, comptesVente: [] };
   if(!c.journalVentes || !c.journalBanque) return msg("msgCompta", "Codes de journaux obligatoires.");
   if(!/^\d{3,10}$/.test(c.compteBanque)) return msg("msgCompta", "Compte de banque invalide.");
+  if(!/^5\d{1,9}$/.test(c.compteCaisse)) return msg("msgCompta", "Compte de caisse invalide (ex. 53 ou 531).");
   if(!/^4\d{2}/.test(c.prefixeClient)) return msg("msgCompta", "La racine des comptes clients commence par 4 (ex. 411).");
   if(!/^4\d{2}[A-Z0-9]{0,15}$/.test(c.compteParticuliers)) return msg("msgCompta", "Compte des particuliers invalide (ex. 411MMP83).");
   for(const t of TAUX_TVA){ const x = v("c-tva-" + t.replace(".", "_")); if(t !== "0" && !/^445\d{1,7}$/.test(x)) return msg("msgCompta", "Compte de TVA " + fr(Number(t)) + " % invalide (445…)."); c.tva[t] = x; }
@@ -1237,6 +1239,124 @@ async function suivreArticle(id){
   }catch(e){ console.error(e); toast("Enregistrement refusé (" + (e.code || "erreur") + ")" + (e.code === "permission-denied" ? " : publie les règles Firestore v42." : ""), 6000); }
 }
 
+/* ============================================================
+   E6 : écritures comptables et exports.
+   Journal des ventes (VE) : une écriture par facture ou avoir émis (client TTC / TVA par taux / comptes de vente HT).
+   Journal de banque (BP) : une écriture par règlement (banque ou caisse / client) ; un règlement annulé après export est contrepassé.
+   Fichier EBP Compta (même format que l'export des frais de route, colonne libellé en plus) et fichier au format FEC (A47 A-1).
+   Chaque export EBP est tracé dans stls_compta_exports (pièces exportées) pour ne rien exporter deux fois. Règles Firestore v43.
+   ============================================================ */
+const sansAccent = v => String(v == null ? "" : v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[’‘]/g, "'").replace(/[–—]/g, "-");
+const csvE = v => { const s = sansAccent(v); return /[;"\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+const montantEbp = n => n ? r2(n).toFixed(2).replace(".", ",") : "";
+function periodeDefaut(){ const d = new Date(); const a = new Date(d.getFullYear(), d.getMonth() - 1, 1), b = new Date(d.getFullYear(), d.getMonth(), 0); return [isoJ(a), isoJ(b)]; }
+const piecesExportees = () => { const s = new Set(); S.exports.forEach(x => (x.pieces || []).forEach(p => s.add(p))); return s; };
+function libCompte(co){
+  const c = S.params.compta, v = (c.comptesVente || []).find(x => x.compte === co); if(v) return v.libelle;
+  const t = Object.keys(c.tva || {}).find(k => c.tva[k] === co); if(t) return "TVA collectee " + fr(Number(t)) + " %";
+  if(co === c.compteBanque) return "Banque"; if(co === (c.compteCaisse || "53")) return "Caisse";
+  return co;
+}
+function construireEcritures(du, au, seulementNouvelles){
+  const c = S.params.compta, deja = piecesExportees(), L = [], pieces = [], erreurs = [];
+  const racine = c.prefixeClient || "411";
+  const ligne = (o) => L.push(Object.assign({ debit: 0, credit: 0 }, o));
+  // ventes
+  S.factures.filter(f => f.statut === "emise" && f.dateFacture >= du && f.dateFacture <= au).sort((a, b) => String(a.dateFacture + a.numero).localeCompare(String(b.dateFacture + b.numero))).forEach(f => {
+    const cle = "VE:" + f.id; if(seulementNouvelles && deja.has(cle)) return;
+    const av = f.type === "AV", s = av ? -1 : 1, cl = f.client || {}, t = f.totaux || totaux(f.lignes), lib = (f.numero + " " + (cl.nom || f.clientNom || "")).slice(0, 60);
+    const base = { journal: c.journalVentes || "VE", date: f.dateFacture, piece: f.numero, libelle: lib, docId: f.id };
+    const D = (compte, m, o) => { if(Math.abs(m) < 0.005) return; ligne(Object.assign({}, base, { compte, intitule: libCompte(compte), debit: m > 0 ? r2(m) : 0, credit: m < 0 ? r2(-m) : 0 }, o || {})); };
+    const n0 = L.length;
+    D(cl.compte || (racine + f.clientCode), s * t.ttc, { intitule: cl.nom || f.clientNom || "", aux: true });
+    Object.keys(t.tva || {}).forEach(k => { const m = t.tva[k].montant; if(!m) return; const co = (c.tva || {})[k]; if(!co){ erreurs.push(f.numero + " : pas de compte de TVA pour le taux " + k + " %."); return; } D(co, -s * m); });
+    const parCompte = {}; (f.lignes || []).forEach(l => { const co = l.compte || compteLigne(l); parCompte[co] = r2((parCompte[co] || 0) + r2(l.montantHt)); });
+    Object.keys(parCompte).sort().forEach(co => D(co, -s * parCompte[co]));
+    const e = L.slice(n0), dd = r2(e.reduce((x, l) => x + l.debit, 0)), cc = r2(e.reduce((x, l) => x + l.credit, 0));
+    if(Math.abs(dd - cc) > 0.004) erreurs.push(f.numero + " : écriture déséquilibrée (" + eur(dd) + " / " + eur(cc) + ").");
+    pieces.push({ cle, journal: "VE", type: av ? "avoir" : "facture", montant: t.ttc });
+  });
+  // règlements (et contrepassation des règlements annulés déjà exportés)
+  const caisse = c.compteCaisse || "53";
+  S.reglements.slice().sort((a, b) => String(a.date + a.creeLe).localeCompare(String(b.date + b.creeLe))).forEach(r => {
+    const tresor = r.mode === "especes" ? caisse : (c.compteBanque || "5121"), cl = r.compte || (racine + r.clientCode);
+    const lib = ("Reglement " + (r.clientNom || "") + " " + (r.affectations || []).map(a => a.numero).join(" ")).slice(0, 60);
+    const ecr = (cle, date, piece, s, libelle) => {
+      L.push({ journal: c.journalBanque || "BP", date, compte: tresor, intitule: libCompte(tresor), piece, libelle, debit: s > 0 ? r.montant : 0, credit: s < 0 ? r.montant : 0, docId: r.id });
+      L.push({ journal: c.journalBanque || "BP", date, compte: cl, intitule: r.clientNom || "", aux: true, piece, libelle, debit: s < 0 ? r.montant : 0, credit: s > 0 ? r.montant : 0, docId: r.id });
+      pieces.push({ cle, journal: "BP", type: s > 0 ? "reglement" : "annulation", montant: r.montant });
+    };
+    const cle = "BP:" + r.id, exporte = deja.has(cle), dansPeriode = r.date >= du && r.date <= au;
+    if(r.statut === "annule"){
+      const jourAn = String(r.annuleLe || "").slice(0, 10);
+      if(exporte && (!seulementNouvelles || !deja.has(cle + ":AN")) && jourAn >= du && jourAn <= au) ecr(cle + ":AN", jourAn, r.id.replace(/^RG-/, "AN-"), -1, ("Annulation " + lib).slice(0, 60));
+      else if(!exporte && !seulementNouvelles && dansPeriode){ /* annulé avant tout export : ni l'écriture ni sa contrepassation */ }
+      return;
+    }
+    if(dansPeriode && !(seulementNouvelles && exporte)) ecr(cle, r.date, r.id.replace(/^RG-/, ""), 1, lib);
+  });
+  const brouillons = S.factures.filter(f => f.statut === "brouillon").length;
+  return { lignes: L, pieces, erreurs, brouillons };
+}
+function vueEcritures(){
+  if(!S.eDu){ const p = periodeDefaut(); S.eDu = p[0]; S.eAu = p[1]; }
+  const E = construireEcritures(S.eDu, S.eAu, S.eNouv !== false), c = S.params.compta;
+  const tot = j => { const l = E.lignes.filter(x => x.journal === j); return [r2(l.reduce((s, x) => s + x.debit, 0)), r2(l.reduce((s, x) => s + x.credit, 0)), new Set(l.map(x => x.piece)).size]; };
+  const ve = tot(c.journalVentes || "VE"), bp = tot(c.journalBanque || "BP");
+  const ca = {}; E.lignes.filter(l => /^70/.test(l.compte)).forEach(l => { ca[l.compte] = r2((ca[l.compte] || 0) + l.credit - l.debit); });
+  const tva = {}; E.lignes.filter(l => /^445/.test(l.compte)).forEach(l => { tva[l.compte] = r2((tva[l.compte] || 0) + l.credit - l.debit); });
+  const caT = r2(Object.values(ca).reduce((s, v) => s + v, 0));
+  return '<div class="card"><h2>📒 Écritures comptables et export</h2>' +
+    '<p class="hint">Journal des ventes (' + esc(c.journalVentes) + ') : factures et avoirs émis. Journal de banque (' + esc(c.journalBanque) + ') : règlements saisis (espèces en caisse ' + esc(c.compteCaisse || "53") + '). Le fichier EBP s\'importe dans EBP Compta (import paramétrable, même modèle que les frais de route, avec une colonne libellé en plus).</p>' +
+    '<div class="row"><div class="field"><label for="e-du">Du</label><input id="e-du" type="date" value="' + esc(S.eDu) + '"></div><div class="field"><label for="e-au">Au</label><input id="e-au" type="date" value="' + esc(S.eAu) + '"></div>' +
+    '<label style="display:flex;gap:6px;align-items:center;margin-top:20px;font-size:14px;"><input type="checkbox" id="e-nouv" style="width:18px;height:18px;"' + (S.eNouv !== false ? " checked" : "") + '> Seulement ce qui n\'a pas encore été exporté</label></div>' +
+    (E.brouillons ? '<div class="alerte">' + E.brouillons + ' brouillon(s) de facture non validé(s) : ils n\'apparaissent pas dans les écritures.</div>' : "") +
+    (E.erreurs.length ? '<div class="alerte err">⛔ ' + E.erreurs.map(esc).join("<br>⛔ ") + '</div>' : "") +
+    '<div class="grid" style="margin:12px 0;">' +
+    '<div class="tuile" style="cursor:default;"><span class="tt">Ventes (' + esc(c.journalVentes) + ')</span><span class="st">' + ve[2] + ' pièce(s) · débit ' + eur(ve[0]) + ' · crédit ' + eur(ve[1]) + '</span></div>' +
+    '<div class="tuile" style="cursor:default;"><span class="tt">Banque (' + esc(c.journalBanque) + ')</span><span class="st">' + bp[2] + ' pièce(s) · débit ' + eur(bp[0]) + ' · crédit ' + eur(bp[1]) + '</span></div></div>' +
+    '<div class="row"><button class="btn primary" id="eEbp"' + (E.lignes.length && !E.erreurs.length && S.admin ? "" : " disabled") + '>⬇ Fichier EBP Compta (CSV)</button><button class="btn" id="eFec"' + ((S.eNouv === false ? E.lignes.length : construireEcritures(S.eDu, S.eAu, false).lignes.length) && !E.erreurs.length ? "" : " disabled") + ' title="Toutes les écritures de la période, exportées ou non">⬇ Fichier au format FEC</button></div>' +
+    '<p class="hint" style="margin-top:6px;">L\'export EBP marque les pièces comme exportées (aucun doublon ensuite). Le fichier FEC ne marque rien : il reprend les journaux du TMS ; le FEC légal de l\'entreprise reste celui produit par EBP Compta, qui contient tous les journaux.</p>' +
+    '<h3>Chiffre d\'affaires HT par compte de vente</h3><table><tbody>' + Object.keys(ca).sort().map(k => '<tr><td>' + esc(k) + ' – ' + esc(libCompte(k)) + '</td><td style="text-align:right;">' + eur(ca[k]) + '</td><td style="text-align:right;width:70px;" class="hint">' + (caT ? Math.round(ca[k] / caT * 100) : 0) + ' %</td></tr>').join("") +
+    (Object.keys(ca).length ? '<tr style="background:#efeee8;"><td><b>Total</b></td><td style="text-align:right;"><b>' + eur(caT) + '</b></td><td></td></tr>' : '<tr><td class="hint">Aucune vente sur la période.</td></tr>') + '</tbody></table>' +
+    (Object.keys(tva).length ? '<h3>TVA collectée</h3><table><tbody>' + Object.keys(tva).sort().map(k => '<tr><td>' + esc(k) + ' – ' + esc(libCompte(k)) + '</td><td style="text-align:right;">' + eur(tva[k]) + '</td></tr>').join("") + '</tbody></table>' : "") +
+    '<h3>Écritures</h3><div style="max-height:420px;overflow:auto;"><table><thead><tr><th>Jal</th><th>Date</th><th>Pièce</th><th>Compte</th><th>Libellé</th><th style="text-align:right;">Débit</th><th style="text-align:right;">Crédit</th></tr></thead><tbody>' +
+    E.lignes.slice(0, 600).map(l => '<tr><td>' + esc(l.journal) + '</td><td>' + esc(frDate(l.date)) + '</td><td>' + esc(l.piece) + '</td><td>' + esc(l.compte) + '<br><span class="hint" style="margin:0;">' + esc(l.intitule) + '</span></td><td>' + esc(l.libelle) + '</td><td style="text-align:right;">' + (l.debit ? eur(l.debit) : "") + '</td><td style="text-align:right;">' + (l.credit ? eur(l.credit) : "") + '</td></tr>').join("") +
+    (E.lignes.length ? "" : '<tr><td colspan="7" class="hint">Rien à exporter sur cette période.</td></tr>') + (E.lignes.length > 600 ? '<tr><td colspan="7" class="hint">… ' + (E.lignes.length - 600) + ' ligne(s) de plus dans le fichier.</td></tr>' : "") + '</tbody></table></div><div class="msg" id="msgEcr"></div></div>' +
+    '<div class="card"><h2>Exports EBP déjà faits</h2><table><thead><tr><th>Le</th><th>Période</th><th>Pièces</th><th style="text-align:right;">Ventes TTC</th><th>Par</th></tr></thead><tbody>' +
+    S.exports.slice().sort((a, b) => String(b.le).localeCompare(String(a.le))).map(x => '<tr><td>' + esc(new Date(x.le).toLocaleString("fr-FR")) + '</td><td>' + esc(frDate(x.du) + " → " + frDate(x.au)) + '</td><td>' + (x.pieces || []).length + '</td><td style="text-align:right;">' + eur(x.ventesTTC || 0) + '</td><td>' + esc(x.par || "") + '</td></tr>').join("") +
+    (S.exports.length ? "" : '<tr><td colspan="5" class="hint">Aucun export.</td></tr>') + '</tbody></table></div>';
+}
+function telecharger(nom, texte, type){ const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([texte], { type: type || "text/plain;charset=utf-8" })); a.download = nom; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+async function exporterEbp(){
+  const E = construireEcritures(S.eDu, S.eAu, S.eNouv !== false);
+  if(E.erreurs.length || !E.lignes.length) return;
+  const deja = piecesExportees(), doublons = E.pieces.filter(p => deja.has(p.cle)).length;
+  if(!confirm("Générer le fichier EBP : " + new Set(E.lignes.map(l => l.journal + l.piece)).size + " écriture(s), " + E.lignes.length + " ligne(s) du " + frDate(S.eDu) + " au " + frDate(S.eAu) + " ?" + (doublons ? "\n\n⚠ " + doublons + " pièce(s) ont déjà été exportées : elles seront en double dans EBP si tu les importes à nouveau." : "") + "\n\nLes pièces seront marquées « exportées »." )) return;
+  const lignes = ["Code journal;Date;Numero de compte;Intitule du compte;piece;date de piece;numero de piece;debit;credit;libelle"];
+  E.lignes.forEach(l => { const d = String(l.date).replace(/-/g, ""); lignes.push([l.journal, d, l.compte, l.intitule, l.piece, d, l.piece, montantEbp(l.debit), montantEbp(l.credit), l.libelle].map(csvE).join(";")); });
+  const id = "EX-" + Date.now().toString(36);
+  try{
+    await setDoc(doc(db, "stls_compta_exports", id), { id, du: S.eDu, au: S.eAu, agence: S.agence, journaux: [...new Set(E.lignes.map(l => l.journal))], pieces: E.pieces.map(p => p.cle), nbLignes: E.lignes.length,
+      ventesTTC: r2(E.pieces.filter(p => p.journal === "VE").reduce((s, p) => s + (p.type === "avoir" ? -p.montant : p.montant), 0)), le: new Date().toISOString(), par: qui() });
+  }catch(e){ console.error(e); return msg("msgEcr", "Export refusé, rien n'a été marqué (" + (e.code || "erreur") + ")" + (e.code === "permission-denied" ? " : publie les règles Firestore v43." : "")); }
+  telecharger("import_ebp_ventes_" + S.agence + "_" + S.eDu + "_" + S.eAu + ".csv", "\ufeff" + lignes.join("\r\n"), "text/csv;charset=utf-8");
+  toast("Fichier EBP généré : " + E.pieces.length + " pièce(s) marquée(s) exportée(s)", 4000);
+}
+function exporterFec(){
+  const E = construireEcritures(S.eDu, S.eAu, false); if(E.erreurs.length || !E.lignes.length) return;
+  const c = S.params.compta, racine = c.prefixeClient || "411", jl = { [c.journalVentes || "VE"]: "Ventes", [c.journalBanque || "BP"]: "Banque" }, valid = isoJ(new Date()).replace(/-/g, "");
+  const f = n => n ? r2(n).toFixed(2).replace(".", ",") : "0,00", net = v => sansAccent(v).replace(/[|\t\r\n]/g, " ");
+  const num = {}; let k = 0;
+  const L = E.lignes.slice().sort((a, b) => String(a.date + a.journal + a.piece).localeCompare(String(b.date + b.journal + b.piece)));
+  const rows = ["JournalCode|JournalLib|EcritureNum|EcritureDate|CompteNum|CompteLib|CompAuxNum|CompAuxLib|PieceRef|PieceDate|EcritureLib|Debit|Credit|EcritureLet|DateLet|ValidDate|Montantdevise|Idevise"];
+  L.forEach(l => { const cle = l.journal + "|" + l.piece; if(!num[cle]) num[cle] = ++k; const d = String(l.date).replace(/-/g, "");
+    rows.push([l.journal, jl[l.journal] || l.journal, num[cle], d, l.aux ? racine : l.compte, l.aux ? "Clients" : net(l.intitule), l.aux ? l.compte : "", l.aux ? net(l.intitule) : "", l.piece, d, net(l.libelle), f(l.debit), f(l.credit), "", "", valid, "", ""].map(net).join("|")); });
+  const siren = String(S.params.societe.siren || "").replace(/\D/g, "") || "000000000";
+  telecharger(siren + "FEC" + S.eAu.replace(/-/g, "") + "_TMS.txt", rows.join("\r\n"));
+  toast("Fichier FEC généré (" + L.length + " lignes)");
+}
+
 /* ---------- enregistrement des paramètres ---------- */
 const qui = () => (S.compte && (S.compte.name || S.compte.email)) || (S.me && S.me.email) || "";
 function msg(id, t, ok){ const e = $("#" + id); if(e){ e.textContent = t; e.className = "msg " + (ok ? "ok" : "err"); } return false; }
@@ -1270,6 +1390,8 @@ $("#vue").addEventListener("click", ev => {
   if(id === "eReleveMail") return mailRelance(S.echClient, 0);
   if(id === "eLettre") return pdfRelance(S.echClient, +$("#e-niveau").value);
   if(id === "eRelancer") return mailRelance(S.echClient, +$("#e-niveau").value);
+  if(id === "eEbp") return exporterEbp();
+  if(id === "eFec") return exporterFec();
   if(id === "sLire") return lireReceptions(true);
   if(t.dataset.suivre) return suivreArticle(t.dataset.suivre);
   if(id === "stFermer"){ S.selStock = ""; return render(); }
@@ -1330,6 +1452,8 @@ $("#vue").addEventListener("input", ev => {
   if(m){ const k = m[1], x = { prefixe: ($("#n-" + k + "-prefixe").value || "").toUpperCase(), annuel: $("#n-" + k + "-annuel").checked, chiffres: parseInt($("#n-" + k + "-chiffres").value, 10) || 5, prochain: parseInt($("#n-" + k + "-prochain").value, 10) || 1 }; $("#n-" + k + "-apercu").textContent = numeroApercuAvec(x); }
 });
 $("#vue").addEventListener("change", ev => {
+  if(ev.target.id === "e-du" || ev.target.id === "e-au"){ if(/^\d{4}-\d{2}-\d{2}$/.test(ev.target.value)){ S[ev.target.id === "e-du" ? "eDu" : "eAu"] = ev.target.value; render(); } return; }
+  if(ev.target.id === "e-nouv"){ S.eNouv = ev.target.checked; return render(); }
   if(ev.target.id === "rg-client"){ lireReglement(); S.rgEdit.clientCode = ev.target.value; S.rgEdit.aff = {}; return render(); }
   if(ev.target.closest && ev.target.closest("#rgEditeur")) return lireReglement();
   if(ev.target.closest && ev.target.closest("#devisEditeur")){ lireDevis(); if(ev.target.id === "dv-client" || ev.target.classList.contains("dl-cat")) render(); return; }
@@ -1355,6 +1479,8 @@ function ecouterAgence(){
   const rafraichir = () => { const a = document.activeElement; if(!(a && a.closest && a.closest("#vue") && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.tagName === "SELECT"))) render(); else tuiles(); };
   ecouteAgence.push(onSnapshot(query(collection(db, "stls_reglements"), where("agence", "==", S.agence)), s => { S.reglements = s.docs.map(d => d.data()); rafraichir(); },
     e => { console.error(e); if(e.code === "permission-denied") toast("Règlements : accès refusé, publie les règles Firestore v41.", 7000); }));
+  ecouteAgence.push(onSnapshot(query(collection(db, "stls_compta_exports"), where("agence", "==", S.agence)), s => { S.exports = s.docs.map(d => d.data()); if(S.vue === "ecritures") rafraichir(); },
+    e => { console.error(e); if(e.code === "permission-denied" && S.vue === "ecritures") toast("Exports : accès refusé, publie les règles Firestore v43.", 7000); }));
   ecouteAgence.push(onSnapshot(query(collection(db, "stls_mails_factures"), where("agence", "==", S.agence)), s => { S.mails = s.docs.map(d => { const x = d.data(); delete x.pieces; return x; }); rafraichir(); },
     e => console.error(e)));
   ecouteAgence.push(onSnapshot(query(collection(db, "stls_devis"), where("agence", "==", S.agence)), s => {
@@ -1401,7 +1527,7 @@ onAuthStateChanged(auth, user => {
   if(!user){ $("#login").hidden = false; $("#app").hidden = true; return; }
   $("#login").hidden = true; $("#app").hidden = false; $("#who").textContent = user.email; demarrer(user);
 });
-window.__fact = { S, render, lireReceptions, clientDe, soldeFacture, etatPaiement, pdfRelance, natureOp, devisClient, numeroApercu, tvaDepuisSiren, fusion, totaux, echeanceDe, emettre, pdfFacture };   // tests
+window.__fact = { S, render, construireEcritures, lireReceptions, clientDe, soldeFacture, etatPaiement, pdfRelance, natureOp, devisClient, numeroApercu, tvaDepuisSiren, fusion, totaux, echeanceDe, emettre, pdfFacture };   // tests
 </script>
 </body>
 </html>
