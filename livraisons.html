@@ -697,7 +697,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0139';
+var APP_VERSION = '2026.0140';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -5626,7 +5626,7 @@ function renderRdvEnl(){
   var dest = { retour_depot: 'Retour au dépôt', regroupement: 'Regroupement avec une commande' };
   el.innerHTML = l.length ? l.map(function(c){ var sa = c.sourceAdresse || {};
     return '<div class="hist-item" data-loupe="non" data-n="'+escapeHtml(c.numero)+'">'+
-      '<div class="hd"><span class="nom">🏗️ Collecte '+escapeHtml(c.numero)+'</span><span style="color:#e8792e;font-weight:700;font-size:12.5px;">📞 Date d\'enlèvement à fixer</span></div>'+
+      '<div class="hd"><span class="nom">🏗️ Collecte '+escapeHtml(c.numero)+(collecteContremarque(c) ? ' · '+escapeHtml(collecteContremarque(c)) : '')+'</span><span style="color:#e8792e;font-weight:700;font-size:12.5px;">📞 Date d\'enlèvement à fixer</span></div>'+
       '<div class="sub">Chez <strong>'+escapeHtml(c.sourceNom||'—')+'</strong>'+(sa.ville ? ' · '+escapeHtml([sa.cp, sa.ville].filter(Boolean).join(' ')) : '')+' → '+escapeHtml(dest[c.destination] || c.destination || '')+'</div>'+
       '<div class="sub">'+(c.poidsEstime||0)+' kg · '+(c.colisEstime||0)+' colis'+(c.numeroCommande ? ' · commande '+escapeHtml(c.numeroCommande) : '')+'</div>'+
       '<div class="btn-row" data-loupe-garde><button class="btn primary rdve-toggle" style="width:100%;">📅 Date d\'enlèvement obtenue</button></div>'+
@@ -7406,7 +7406,7 @@ async function imprimerTourneePapier(inst){
          'Signature client : ______________________   Réserves : ____________________________'], 'Livraison');
     } else if(e.type === 'chargement'){
       var col = frCollecte(e.collecte) || {};
-      ligne('C', (e.heure ? e.heure+'  ' : '')+'Chargement : '+(col.sourceNom || 'Collecte '+e.collecte), [adr(col.sourceAdresse), col.contremarque ? 'Pour : '+col.contremarque : ''], 'Enlèvement');
+      ligne('C', (e.heure ? e.heure+'  ' : '')+'Chargement : '+(col.sourceNom || 'Collecte '+e.collecte), [adr(col.sourceAdresse), collecteContremarque(col) ? 'Pour : '+collecteContremarque(col)+(col.numeroCommande ? ' (commande '+col.numeroCommande+')' : '') : ''], 'Enlèvement');
     } else if(e.type === 'depose'){
       var lib = { benne:'Benne de recyclage', magasin:'Retour magasin d\'origine', poubelle_depot:'Poubelle du dépôt', depot:'Dépôt' }[e.dest] || 'Dépose';
       ligne('D', (e.heure ? e.heure+'  ' : '')+lib+(e.nom ? ' : '+e.nom : '')+(e.bl ? '  -  '+nBL(e.bl) : ''), [adr(e.adresse), e.report ? 'Marchandise restée dans le camion'+(e.article ? ' : '+e.article : '')+(e.destinataire ? ' (pour '+e.destinataire+')' : '') : '', 'Photo'+(e.dest==='magasin' ? ' + signature' : '')+' à prendre dans STLS DRIVE si possible'], 'Dépose');
@@ -8691,8 +8691,8 @@ function renderCollecteList(){
   el.innerHTML = chips+enteteLap+items.map(function(c){
     var tc = collecteTournee(c);
     return '<div class="hist-item">'+
-      '<div class="hd"><span class="nom" style="color:var(--accent);font-weight:700;">'+escapeHtml(c.numero)+'</span></div>'+
-      '<div class="sub">Chez '+escapeHtml(c.sourceNom||'—')+' → '+(destLabels[c.destination]||c.destination)+'</div>'+
+      '<div class="hd"><span class="nom" style="color:var(--accent);font-weight:700;">'+escapeHtml(c.numero)+(collecteContremarque(c) ? ' · <span style="color:var(--ink);">'+escapeHtml(collecteContremarque(c))+'</span>' : '')+'</span></div>'+
+      '<div class="sub">Chez '+escapeHtml(c.sourceNom||'—')+' → '+(destLabels[c.destination]||c.destination)+(collecteContremarque(c) ? ' · pour <strong>'+escapeHtml(collecteContremarque(c))+'</strong>' : '')+'</div>'+
       (tc ? '<div class="sub" style="color:var(--accent);font-weight:600;">🚛 Tournée '+escapeHtml(tc.tourneeId)+' du '+escapeHtml(fmtDate(tc.date))+(tc.ordre ? ' · étape '+tc.ordre : ' · <span style="color:#9a6700;">à placer dans la feuille de route</span>')+'</div>' : (c.destination==='livraison_directe' && c.resultBlNumero ? '<div class="sub" style="color:#9a6700;">⏳ À planifier : mets le BL '+escapeHtml(c.resultBlNumero)+' dans une tournée (onglet Tournées), son chargement suivra</div>' : (c.destination==='retour_depot' ? '<div class="sub" style="color:#9a6700;">⏳ À planifier : ajoute-le à une tournée depuis sa feuille de route (Tournées › 🗺️)</div>' : '')))+
       '<div class="sub">'+(c.dateCollecte?fmtDate(c.dateCollecte):'date à définir')+(c.creneauCollecte?' · '+escapeHtml(c.creneauCollecte):'')+' · '+(c.poidsEstime||0)+' kg · '+(c.colisEstime||0)+' colis</div>'+
       (c.numeroCommande?'<div class="sub">Commande <strong>'+escapeHtml(c.numeroCommande)+'</strong>'+(c.disponibleLe?' · marchandise disponible à partir du <strong>'+fmtDate(c.disponibleLe)+'</strong>'+(c.disponibleLe > todayIso() ? ' <span style="color:#9a6700;font-weight:600;">⏳ pas encore disponible</span>' : ''):'')+'</div>':'')+
@@ -9296,7 +9296,7 @@ function frLibelle(e){
   if(e.type==='pause') return '☕ Pause '+frNum(e.minutes)+' min';
   if(e.type==='agence') return e.role==='depart' ? '🏠 Départ agence' : (e.role==='retour' ? '🏠 Retour agence' : '🏠 Passage agence');
   if(e.type==='depose'){ var od = frDeposeDe(frBon(e.bl)); return (od ? od.ic : '♻️')+' Dépose reprise '+escapeHtml(od ? od.nom : '')+' <span style="font-weight:400;color:var(--ink-soft);">(BL '+escapeHtml(e.bl)+(e.report ? ' · 🚚 restée dans le camion' : '')+')</span>'; }
-  if(e.type==='chargement'){ var c = frCollecte(e.collecte); return '📦 Chargement '+(c ? c.sourceNom||'' : '')+' <span style="font-weight:400;color:var(--ink-soft);">('+escapeHtml(e.collecte)+(c && c.destination==='retour_depot' ? ' · retour dépôt' : '')+')</span>'; }
+  if(e.type==='chargement'){ var c = frCollecte(e.collecte), cmC = collecteContremarque(c); return '📦 Chargement '+(c ? escapeHtml(c.sourceNom||'') : '')+(cmC ? ' → pour <strong>'+escapeHtml(cmC)+'</strong>' : '')+' <span style="font-weight:400;color:var(--ink-soft);">('+escapeHtml(e.collecte)+(c && c.destination==='retour_depot' ? ' · retour dépôt' : '')+')</span>'; }
   var b = frBon(e.bl); return '🚚 BL '+escapeHtml(e.bl)+' — '+escapeHtml(b ? b.contremarque||'' : '');
 }
 function frDetail(e){
@@ -9641,7 +9641,7 @@ function frLieuxRetour(inst){
   return et.filter(function(e){ return e.type==='chargement' && frRetourFacultatif(e); }).map(function(e){
     var c = frCollecte(e.collecte);
     return { lieuKey:'collecte_'+c.numero, nom:c.sourceNom||('Collecte '+c.numero), adresse:c.sourceAdresse||null, retourDepot:true,
-      lignes:[{ bl:'', destinataire:c.contremarque || (c.importLapeyre ? '' : ''), labelNumber:c.resultReceptionLabel||c.numeroCommande||c.numero, colis:frNum(c.colisEstime), poids:frNum(c.poidsEstime) }],
+      lignes:[{ bl:'', destinataire:collecteContremarque(c), labelNumber:c.resultReceptionLabel||c.numeroCommande||c.numero, colis:frNum(c.colisEstime), poids:frNum(c.poidsEstime) }],
       bls:[], totalColis:frNum(c.colisEstime) };
   });
 }
@@ -9857,8 +9857,8 @@ function renderCollectesTab(){
   h += items.map(function(c){
     var n = escapeHtml(c.numero), tc = collecteTournee(c), sa = c.sourceAdresse || {};
     return '<div class="hist-item">'+
-      '<div class="hd"><span class="nom" style="color:var(--accent);font-weight:700;">Collecte '+n+'</span><span class="date">'+(c.dateCollecte ? fmtDate(c.dateCollecte) : 'date à définir')+(c.creneauCollecte ? ' · '+escapeHtml(c.creneauCollecte) : '')+'</span></div>'+
-      '<div class="sub">Chez <strong>'+escapeHtml(c.sourceNom||'—')+'</strong>'+(sa.ville ? ' · '+escapeHtml([sa.cp, sa.ville].filter(Boolean).join(' ')) : '')+' → '+(destLabels[c.destination]||c.destination||'')+'</div>'+
+      '<div class="hd"><span class="nom" style="color:var(--accent);font-weight:700;">Collecte '+n+(collecteContremarque(c) ? ' · <span style="color:var(--ink);">'+escapeHtml(collecteContremarque(c))+'</span>' : '')+'</span><span class="date">'+(c.dateCollecte ? fmtDate(c.dateCollecte) : 'date à définir')+(c.creneauCollecte ? ' · '+escapeHtml(c.creneauCollecte) : '')+'</span></div>'+
+      '<div class="sub">Chez <strong>'+escapeHtml(c.sourceNom||'—')+'</strong>'+(sa.ville ? ' · '+escapeHtml([sa.cp, sa.ville].filter(Boolean).join(' ')) : '')+' → '+(destLabels[c.destination]||c.destination||'')+(collecteContremarque(c) ? ' · pour <strong>'+escapeHtml(collecteContremarque(c))+'</strong>' : '')+'</div>'+
       '<div class="sub">'+(c.poidsEstime||0)+' kg · '+(c.colisEstime||0)+' colis'+(c.numeroCommande ? ' · commande <strong>'+escapeHtml(c.numeroCommande)+'</strong>' : '')+(c.descriptionMarchandise ? ' · '+escapeHtml(c.descriptionMarchandise) : '')+'</div>'+
       (tc ? '<div class="sub" style="color:var(--accent);">🚛 Tournée '+escapeHtml(tc.tourneeId)+' du '+escapeHtml(fmtDate(tc.date))+(tc.ordre ? ' · étape '+tc.ordre : '')+'</div>' : '<div class="sub" style="color:#9a6700;">⏳ Pas encore dans une tournée</div>')+
       (c.resultBlNumero ? '<div class="sub">→ BL '+escapeHtml(c.resultBlNumero)+'</div>' : '')+(c.resultReceptionLabel ? '<div class="sub">→ Étiquette '+escapeHtml(c.resultReceptionLabel)+' (CDE en attente)</div>' : '')+
@@ -10033,6 +10033,15 @@ function lapMajTarifLigne(i){
 
 
 // tournée dans laquelle une collecte est chargée : via son BL (livraison directe / regroupement) ou rattachement direct (retour au dépôt)
+// client final (contremarque) d'une collecte : champ de la collecte, sinon BL de la livraison directe, sinon description de l'import Lapeyre
+function collecteContremarque(c){
+  if(!c) return '';
+  if(c.contremarque) return c.contremarque;
+  var b = (state.bons||[]).find(function(x){ return (c.resultBlNumero && x.numero === c.resultBlNumero) || x.origineCollecte === c.numero; });
+  if(b && b.contremarque) return b.contremarque;
+  if(c.importLapeyre && c.descriptionMarchandise && c.descriptionMarchandise.indexOf(' — ') >= 0) return c.descriptionMarchandise.split(' — ').pop();
+  return '';
+}
 function collecteTournee(c){
   var inst = null;
   if(c.tourneeInstanceId) inst = state.instances.find(function(i){ return i.id===c.tourneeInstanceId; });
@@ -10295,7 +10304,7 @@ async function lapCreerUne(l, src, cm, fichier){
   var collecte = {
     numero:numero, sourceType:src.sourceType, sourceNom:src.sourceNom, sourceAdresse:src.sourceAdresse, sourceDepotCode:'', sourcePartenaireId:src.sourcePartenaireId, sourceClientCode:src.sourceClientCode,
     destination:l.destination, poidsEstime:poids, colisEstime:colis, descriptionMarchandise:desc, dateCollecte:l.date, creneauCollecte:'',
-    depotCode:state.currentAgencyCode||'', createdAt:now, resultBlNumero:'', resultReceptionLabel:'', numeroCommande:l.doc,
+    depotCode:state.currentAgencyCode||'', createdAt:now, resultBlNumero:'', resultReceptionLabel:'', numeroCommande:l.doc, contremarque:l.nom||'',
     tarifLapeyre:tarif,
     importLapeyre:{ doc:l.doc, docBrut:l.docBrut, position:l.position, date:l.date, magasin:lapImport.magasin, produit:l.produit, pose:l.pose, vendeur:l.vendeur, valeur:l.valeur, paye:!!l.paye, charge:l.charge, plage:l.plage, fichier:fichier, importeLe:now, par:currentIdentity() }
   };
