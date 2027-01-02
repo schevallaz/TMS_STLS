@@ -12,12 +12,13 @@ function creerRelais(store, opts){
   let actif = false, dernier = null;
   const log = (...a) => { if(!opts.silencieux) console.log(new Date().toISOString(), '[relais]', ...a); };
 
-  function decider(doc, t){
+  function decider(doc, t, ancienActif){
     const d = doc ? JSON.parse(JSON.stringify(doc)) : {};
     d.agents = d.agents || {};
     d.agents[nom] = { role, vu: t.toISOString(), version: opts.version || '' };
     const frais = n => !!(d.agents[n] && (t - new Date(d.agents[n].vu)) < delai);
-    const principalPresent = Object.keys(d.agents).some(n => n !== nom && d.agents[n].role === 'principal' && frais(n));
+    // ancienActif : un agent d'une version sans relais (ex. le dépôt resté en 1.1.0) donne encore signe de vie → le secours s'efface
+    const principalPresent = !!ancienActif || Object.keys(d.agents).some(n => n !== nom && d.agents[n].role === 'principal' && frais(n));
     const tenant = d.actif && d.actif.nom, tenantPresent = tenant && tenant !== nom && frais(tenant);
     let prendre = false, rendre = false;
     if(role === 'principal') prendre = !tenantPresent || tenant === nom;   // un secours actif et présent garde la main jusqu'à ce qu'il la rende (pas de double actif)
@@ -36,7 +37,11 @@ function creerRelais(store, opts){
   async function cycle(){
     const t = maintenant();
     try{
-      const r = await store.transaction('stls_backup/relais', cur => { const x = decider(cur, t); return { ecrire: x.doc, resultat: x.actif }; });
+      let ancien = false;
+      if(role === 'secours'){   // agent d'une version sans relais encore actif (il écrit stls_backup/etat avec une autre version) ?
+        try{ const e = await store.getDoc('stls_backup/etat'); ancien = !!(e && e.vu && e.agentVersion && e.agentVersion !== (opts.version || '') && (t - new Date(e.vu)) < delai); }catch(err){}
+      }
+      const r = await store.transaction('stls_backup/relais', cur => { const x = decider(cur, t, ancien); return { ecrire: x.doc, resultat: x.actif }; });
       if(r !== actif) log(r ? 'cet agent (' + nom + ', ' + role + ') devient ACTIF' : 'cet agent (' + nom + ', ' + role + ') passe en VEILLE');
       actif = r; dernier = t;
     }catch(e){
