@@ -697,7 +697,7 @@ var instancesColRef = null;   // tournées planifiées (instances : tournée typ
 var blColRef = null;
 var tourneesColRef = null;
 
-var APP_VERSION = '2026.0142';
+var APP_VERSION = '2026.0143';
 document.getElementById('appVersion').textContent = 'Version '+APP_VERSION;
 
 var state = {
@@ -3282,6 +3282,7 @@ function trCarteHtml(t, d, inst, compat){
     '<div class="sub" style="font-size:12px;">'+(chauffeur.length ? '🧑‍✈️ '+escapeHtml(chauffeur.join(', ')) : '<span style="color:var(--ink-soft);">Chauffeur non affecté</span>')+
       (inst && inst.vehicule ? ' · 🚚 '+escapeHtml(inst.vehicule) : '')+'</div>'+
     '<div class="sub" style="font-size:12px;"><b>'+bons.length+'</b> position'+(bons.length > 1 ? 's' : '')+' affectée'+(bons.length > 1 ? 's' : '')+(bons.length ? ' · '+kg.toFixed(0)+' kg' : '')+
+      (bons.length ? (function(ca){ return ' · <span title="'+escapeHtml(ca.titre)+'" style="font-weight:700;color:'+(ca.bloques ? '#c0392b' : '#1e8e3e')+';">💶 '+factEur(ca.total)+' HT'+(ca.bloques ? ' ('+ca.bloques+' sans tarif)' : '')+'</span>'; })(caTournee(bons)) : '')+
       (compat ? ' · <span style="color:#1e8e3e;">'+compat+' BL compatible'+(compat > 1 ? 's' : '')+' à placer</span>' : '')+
       (inst ? ' · '+escapeHtml((INSTANCE_STATUTS[inst.statut]||{}).label || inst.statut) : ' · <span style="color:var(--ink-soft);">non planifiée</span>')+(lock ? ' 🔒' : '')+'</div>';
   h += '<div style="display:flex;gap:6px;justify-content:flex-end;margin:4px 0 2px;">'+
