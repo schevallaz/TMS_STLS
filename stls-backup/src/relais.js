@@ -39,7 +39,7 @@ function creerRelais(store, opts){
     try{
       let ancien = false;
       if(role === 'secours'){   // agent d'une version sans relais encore actif (il écrit stls_backup/etat avec une autre version) ?
-        try{ const e = await store.getDoc('stls_backup/etat'); ancien = !!(e && e.vu && e.agentVersion && e.agentVersion !== (opts.version || '') && (t - new Date(e.vu)) < delai); }catch(err){}
+        try{ const e = await store.getDoc('stls_backup/etat'); ancien = !!(e && e.vu && !e.agentNom && e.agentVersion && e.agentVersion !== (opts.version || '') && (t - new Date(e.vu)) < delai); }catch(err){}   // un agent avec relais signe agentNom : ce n'est pas un ancien
       }
       const r = await store.transaction('stls_backup/relais', cur => { const x = decider(cur, t, ancien); return { ecrire: x.doc, resultat: x.actif }; });
       if(r !== actif) log(r ? 'cet agent (' + nom + ', ' + role + ') devient ACTIF' : 'cet agent (' + nom + ', ' + role + ') passe en VEILLE');

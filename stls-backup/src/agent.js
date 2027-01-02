@@ -4,6 +4,7 @@
 //   (rattrapée si le NAS était éteint), BACKUP automatique du mois écoulé le 1er du mois (archive seulement, jamais de purge) ;
 // - en continu : exécute les demandes du TMS (stls_backup_demandes) : sauvegarde, BACKUP, purge confirmée, restauration, contrôle ;
 // - chaque minute : envoi automatique des POD par e-mail aux clients qui l'ont activé (src/pod.js) ;
+// - chaque minute : e-mails du module Facturation (factures, relances) déposés par le TMS (src/mails-factures.js) ;
 // - toutes les 5 minutes : portail client des RDV et e-mails de RDV pris ou modifiés (src/portail.js).
 // Réglages lus dans stls_backup/config (Paramètres › Sauvegardes du TMS).
 // Deux NAS possibles (src/relais.js) : AGENT_ROLE=principal sur le NAS du dépôt, AGENT_ROLE=secours sur l'autre NAS ;
@@ -125,6 +126,12 @@ function creerAgent(store, opts){
       const pod = require('./pod').creerEnvoiPod(store, { silencieux: opts.silencieux });
       const bouclePod = async () => { if(arret) return; try{ if(actif()) await pod.cycle(); }catch(e){ log('POD', e.message); } setTimeout(bouclePod, 60000); };
       setTimeout(bouclePod, 20000);
+    }
+    // e-mails du module Facturation (factures, relances, relevés) déposés par le TMS dans stls_mails_factures (src/mails-factures.js)
+    if(opts.mailsFactures !== false){
+      const mf = require('./mails-factures').creerMailsFactures(store, { silencieux: opts.silencieux });
+      const boucleMf = async () => { if(arret) return; try{ if(actif()) await mf.cycle(); }catch(e){ log('e-mails factures', e.message); } setTimeout(boucleMf, 60000); };
+      setTimeout(boucleMf, 30000);
     }
     // portail client : fiche des RDV de chaque client qui l'a activé + e-mail à chaque RDV pris ou modifié (src/portail.js)
     if(opts.portail !== false){

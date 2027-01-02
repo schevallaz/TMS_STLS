@@ -75,6 +75,8 @@ tr.clic{cursor:pointer;} tr.clic:hover td{background:#fafaf6;}
   <div class="tuiles" id="tuiles">
     <button class="tuile" data-vue="factures"><span class="ic">🧾</span><span class="tt">Factures et avoirs</span><span class="nb" id="nb-brouillons"></span><span class="st">Brouillons à valider, PDF, avoirs</span></button>
     <button class="tuile" data-vue="devis"><span class="ic">📝</span><span class="tt">Devis</span><span class="nb" id="nb-devis"></span><span class="st">Chiffrage, acceptation, facture</span></button>
+    <button class="tuile" data-vue="reglements"><span class="ic">💶</span><span class="tt">Règlements</span><span class="st">Encaissements, lettrage des factures</span></button>
+    <button class="tuile" data-vue="echeances"><span class="ic">⏰</span><span class="tt">Échéances et relances</span><span class="nb" id="nb-retard"></span><span class="st">Balance âgée, relevés, relances</span></button>
     <button class="tuile" data-vue="societe"><span class="ic">🏢</span><span class="tt">Société et mentions</span><span class="st">Coordonnées, banque, mentions légales</span></button>
     <button class="tuile" data-vue="numeros"><span class="ic">🔢</span><span class="tt">Numérotation</span><span class="st">Factures, avoirs, devis</span></button>
     <button class="tuile" data-vue="compta"><span class="ic">📒</span><span class="tt">Comptes et TVA</span><span class="st">Journaux, TVA, sous-comptes de vente</span></button>
@@ -94,7 +96,7 @@ tr.clic{cursor:pointer;} tr.clic:hover td{background:#fafaf6;}
              stls_facturation_articles/{code} (catalogue)
    Lecture : tout compte du TMS ; écriture : administrateur (règles Firestore v38).
    ============================================================ */
-const VERSION = "1.2 (E3)";
+const VERSION = "1.3 (E4)";
 const firebaseConfig = {
   apiKey: "AIzaSyDEOdOoZyWmKZyDDe6c83TBBiMQUF5z1Qk",
   authDomain: "gestion-depot-de9a4.firebaseapp.com",
@@ -147,7 +149,7 @@ const DEF = {
 const fusion = (d, v) => { const o = JSON.parse(JSON.stringify(d)); if(!v) return o; Object.keys(v).forEach(k => { o[k] = (o[k] && typeof o[k] === "object" && !Array.isArray(o[k]) && v[k] && typeof v[k] === "object" && !Array.isArray(v[k])) ? fusion(o[k], v[k]) : v[k]; }); return o; };
 
 /* ---------- état ---------- */
-const S = { me: null, compte: null, admin: false, agences: [], agence: "", params: fusion(DEF, null), paramsMaj: null, clients: [], facClients: {}, articles: [], factures: [], devis: [], devisEdit: null, dOnglet: "encours", dFiltre: "", vue: "factures", selClient: "", selArticle: null, selFacture: "", fOnglet: "brouillons", fFiltre: "", filtre: "" };
+const S = { me: null, compte: null, admin: false, agences: [], agence: "", params: fusion(DEF, null), paramsMaj: null, clients: [], facClients: {}, articles: [], factures: [], devis: [], devisEdit: null, reglements: [], mails: [], rgEdit: null, selRg: "", rFiltre: "", echClient: "", mailEdit: null, dOnglet: "encours", dFiltre: "", vue: "factures", selClient: "", selArticle: null, selFacture: "", fOnglet: "brouillons", fFiltre: "", filtre: "" };
 let ecoutes = [];
 try{ const v = localStorage.getItem("stls-fact-vue"); if(v) S.vue = v; }catch(e){}
 
@@ -163,12 +165,13 @@ function tuiles(){
   $("#nb-clients").textContent = S.clients.length ? S.clients.length : "";
   $("#nb-articles").textContent = S.articles.length ? S.articles.length : "";
   const nbD = S.devis.filter(d => d.statut === "brouillon" || d.statut === "envoye").length; $("#nb-devis").textContent = nbD ? nbD + " en cours" : "";
+  const nbR = S.factures.filter(f => f.type === "FA" && f.statut === "emise" && soldeFacture(f) > 0.004 && joursRetard(f) > 0).length; $("#nb-retard").textContent = nbR ? nbR + " en retard" : "";
   const nbB = S.factures.filter(f => f.statut === "brouillon").length; $("#nb-brouillons").textContent = nbB ? nbB + " à valider" : "";
 }
 function render(){
   bandeau(); tuiles();
-  const v = { factures: vueFactures, devis: vueDevis, societe: vueSociete, numeros: vueNumeros, compta: vueCompta, clients: vueClients, catalogue: vueCatalogue }[S.vue] || vueFactures;
-  $("#vue").innerHTML = v();
+  const v = { factures: vueFactures, devis: vueDevis, reglements: vueReglements, echeances: vueEcheances, societe: vueSociete, numeros: vueNumeros, compta: vueCompta, clients: vueClients, catalogue: vueCatalogue }[S.vue] || vueFactures;
+  $("#vue").innerHTML = composeur() + v();
   if(!S.admin) document.querySelectorAll("#vue [data-admin]").forEach(e => { e.disabled = true; });
 }
 const maj = () => S.paramsMaj ? '<p class="hint">Dernière modification : ' + esc(new Date(S.paramsMaj.le).toLocaleString("fr-FR")) + ' par ' + esc(S.paramsMaj.par || "?") + '</p>' : "";
@@ -447,7 +450,7 @@ function vueFactures(){
     '<table><thead><tr><th>' + (onglet === "brouillons" ? "Lot" : "N°") + '</th><th>Date</th><th>Client</th><th>BL</th><th style="text-align:right;">HT</th><th style="text-align:right;">TTC</th><th></th></tr></thead><tbody>' +
     l.map(f => { const t = f.totaux || totaux(f.lignes);
       return '<tr class="clic" data-facture="' + esc(f.id) + '"' + (f.id === S.selFacture ? ' style="background:var(--accent-light);"' : "") + '><td><b>' + esc(f.numero || f.lot || f.id) + '</b>' + (f.type === "AV" ? ' <span class="badge b-warn">avoir</span>' : "") + '</td><td>' + esc(frDate(f.dateFacture || f.creeLe)) + '</td><td>' + esc(f.clientNom || f.clientCode) + '</td><td>' + (f.bls || []).length + '</td>' +
-        '<td style="text-align:right;">' + eur(t.ht) + '</td><td style="text-align:right;">' + eur(t.ttc) + '</td><td>' + (f.statut === "brouillon" ? '<span class="badge b-warn">brouillon</span>' : '<span class="badge b-ok">émis</span>') + ((f.avoirs || []).length ? ' <span class="badge b-off">avoir</span>' : "") + '</td></tr>'; }).join("") +
+        '<td style="text-align:right;">' + eur(t.ht) + '</td><td style="text-align:right;">' + eur(t.ttc) + '</td><td>' + (f.statut === "brouillon" ? '<span class="badge b-warn">brouillon</span>' : f.type === "FA" ? '<span class="badge ' + etatPaiement(f)[1] + '">' + esc(etatPaiement(f)[0]) + '</span>' : '<span class="badge b-ok">émis</span>') + ((f.avoirs || []).length ? ' <span class="badge b-off">avoir</span>' : "") + '</td></tr>'; }).join("") +
     (l.length ? "" : '<tr><td colspan="7" class="hint">Rien ici.</td></tr>') + '</tbody></table></div>';
 }
 function ficheFacture(f){
@@ -469,9 +472,10 @@ function ficheFacture(f){
     '<div style="display:flex;justify-content:flex-end;margin-top:10px;"><table style="width:auto;min-width:280px;"><tbody><tr><td>Total HT</td><td style="text-align:right;"><b>' + eur(t.ht) + '</b></td></tr>' +
     Object.keys(t.tva).map(k => '<tr><td>TVA ' + fr(Number(k)) + ' % sur ' + eur(t.tva[k].base) + '</td><td style="text-align:right;">' + eur(t.tva[k].montant) + '</td></tr>').join("") +
     '<tr><td><b>Total TTC</b></td><td style="text-align:right;"><b>' + eur(t.ttc) + '</b></td></tr></tbody></table></div>' +
+    blocPaiement(f) +
     '<div class="row" style="margin-top:12px;">' +
     (brouillon ? '<button class="btn primary" id="fValider"' + (ctl.bloq.length || !S.admin ? " disabled" : "") + ' title="' + (S.admin ? "" : "Réservé à un administrateur") + '">✅ Valider et numéroter</button>' + (editable ? '<button class="btn" id="fSauverAvoir">Enregistrer les lignes</button>' : "") + '<button class="btn" id="fApercu">👁 Aperçu PDF</button><button class="btn danger" id="fSupprBrouillon">Supprimer le brouillon</button>'
-      : '<button class="btn primary" id="fPdf">📄 Télécharger le PDF</button>' + (!av && S.admin && !(f.avoirs || []).some(a => a.total) ? '<button class="btn" id="fAvoir">↩ Créer un avoir</button>' : "")) +
+      : '<button class="btn primary" id="fPdf">📄 Télécharger le PDF</button>' + (S.admin ? '<button class="btn" id="fMail">✉ Envoyer par e-mail</button>' : "") + (!av && S.admin && !(f.avoirs || []).some(a => a.total) ? '<button class="btn" id="fAvoir">↩ Créer un avoir</button>' : "")) +
     '<button class="btn" id="fFermer">Fermer</button></div>' +
     ((f.avoirs || []).length ? '<p class="hint" style="margin-top:8px;">Avoir(s) : ' + f.avoirs.map(a => esc(a.numero) + ' (' + eur(a.ht) + ' HT)').join(", ") + '</p>' : "") +
     '<div class="msg" id="msgFacture"></div></div>';
@@ -550,7 +554,7 @@ async function sauverLignesAvoir(f){
 }
 
 /* ---------- PDF ---------- */
-function pdfFacture(f){
+function pdfFacture(f, sortie){
   if(!window.jspdf) return toast("Générateur PDF indisponible (connexion ?)");
   const brouillon = f.statut === "brouillon", av = f.type === "AV", de = f.type === "DE";
   const vivant = brouillon || de;   // devis et brouillons : coordonnées du moment ; document émis : copie figée
@@ -612,6 +616,7 @@ function pdfFacture(f){
   }
   pied();
   const nom = (de ? (f.numero || "devis-brouillon") : brouillon ? "brouillon-" + (f.lot || f.id) : f.numero) + " - " + (cl.nom || f.clientCode || "");
+  if(sortie === "base64") return { nom: nom.replace(/[\\/:*?"<>|]+/g, " ") + ".pdf", base64: d.output("datauristring").split(",")[1] };
   const a = document.createElement("a"); a.href = URL.createObjectURL(d.output("blob")); a.download = nom.replace(/[\\/:*?"<>|]+/g, " ") + ".pdf"; document.body.appendChild(a); a.click(); a.remove();
 }
 
@@ -682,7 +687,7 @@ function editeurDevis(d){
     '<div class="row" style="margin-top:12px;">' +
     (fige ? "" : '<button class="btn primary" id="dEnregistrer">Enregistrer</button>') +
     (d.statut === "brouillon" ? '<button class="btn primary" id="dFinaliser">✅ Finaliser et numéroter</button>' : "") +
-    '<button class="btn" id="dPdf">📄 ' + (d.numero ? "PDF" : "Aperçu PDF") + '</button>' +
+    '<button class="btn" id="dPdf">📄 ' + (d.numero ? "PDF" : "Aperçu PDF") + '</button>' + (d.numero && (d.statut === "envoye" || d.statut === "accepte") ? '<button class="btn" id="dMail">✉ Envoyer par e-mail</button>' : "") +
     (d.statut === "envoye" ? '<button class="btn" id="dAccepte">✔ Accepté</button><button class="btn" id="dRefuse">✖ Refusé</button>' : "") +
     (d.statut === "accepte" ? '<button class="btn primary" id="dFacturer"' + (d.clientCode ? "" : ' disabled title="Rattache d\'abord le devis à un client du TMS"') + '>🧾 Créer la facture</button>' : "") +
     (d.statut === "accepte" || d.statut === "refuse" ? '<button class="btn" id="dRouvrir">↺ Remettre en cours</button>' : "") +
@@ -798,6 +803,271 @@ async function supprimerDevis(){
   try{ await deleteDoc(doc(db, "stls_devis", d.id)); S.devisEdit = null; render(); toast("Devis supprimé"); } catch(e){ msg("msgDevis", "Suppression refusée (" + (e.code || "erreur") + ")"); }
 }
 
+/* ============================================================
+   E4 : règlements, échéances et relances, envoi des documents par e-mail.
+   - stls_reglements/{id} : un encaissement (client, date, montant, mode, référence) réparti sur une ou plusieurs factures ;
+     chaque facture garde la trace dans son champ reglements. Annulation avec motif (le règlement reste, barré).
+   - stls_mails_factures/{id} : e-mail à envoyer (factures, devis, relances, relevés) ; l'agent du NAS l'envoie (src/mails-factures.js).
+   Règles Firestore v41.
+   ============================================================ */
+const NIVEAUX = { 0: "Relevé de compte", 1: "1er rappel", 2: "2e relance", 3: "Mise en demeure" };
+const soldeFacture = f => r2(((f.totaux || totaux(f.lignes)).ttc || 0) - (f.avoirs || []).reduce((s, a) => s + (+a.ttc || 0), 0) - (f.reglements || []).reduce((s, r) => s + (+r.montant || 0), 0));
+const joursRetard = f => f.echeance ? Math.round((new Date(isoJ(new Date()) + "T12:00:00") - new Date(f.echeance + "T12:00:00")) / 86400000) : 0;
+const facturesEmises = code => S.factures.filter(f => f.type === "FA" && f.statut === "emise" && (!code || f.clientCode === code));
+function etatPaiement(f){
+  const s = soldeFacture(f), ttc = (f.totaux || {}).ttc || 0;
+  if(s < -0.004) return ["Crédit client", "b-off"];
+  if(s <= 0.004) return ["Payée", "b-ok"];
+  if(joursRetard(f) > 0) return ["En retard (" + joursRetard(f) + " j)", "b-warn"];
+  if(s < ttc - 0.004) return ["Partielle", "b-warn"];
+  return ["À régler", "b-off"];
+}
+const niveauRelance = f => (f.envois || []).filter(x => x.type === "relance").reduce((m, x) => Math.max(m, +x.niveau || 0), 0);
+
+/* ---------- e-mails (composeur commun) ---------- */
+function composeur(){
+  const m = S.mailEdit; if(!m) return "";
+  const poids = m.pieces.reduce((s, p) => s + p.base64.length, 0);
+  return '<div class="card" id="mailEditeur" style="border:2px solid #2d5fa3;"><h2>✉ ' + esc(m.titre) + '</h2>' +
+    '<p class="hint">Envoyé par la boîte mail de l\'agent du NAS (réglée dans secrets/smtp.env), dans la minute. Réponses vers : ' + esc(S.params.societe.email || "adresse de la boîte d'envoi") + '.</p><div class="grid">' +
+    '<div class="field" style="grid-column:1/-1;"><label for="ml-a">Destinataire(s)</label><input id="ml-a" value="' + esc(m.a) + '" placeholder="compta@client.fr ; autre@client.fr"></div>' +
+    '<div class="field" style="grid-column:1/-1;"><label for="ml-sujet">Objet</label><input id="ml-sujet" value="' + esc(m.sujet) + '"></div>' +
+    '<div class="field" style="grid-column:1/-1;"><label for="ml-texte">Message</label><textarea id="ml-texte" rows="8">' + esc(m.texte) + '</textarea></div></div>' +
+    '<p class="hint">Pièces jointes : ' + m.pieces.map(p => "📎 " + esc(p.nom)).join(" · ") + ' (' + Math.round(poids * 0.75 / 1024) + ' Ko)</p>' +
+    (m.avert ? '<div class="alerte">' + esc(m.avert) + '</div>' : "") +
+    '<div class="row"><button class="btn primary" id="mlEnvoyer">Envoyer</button><button class="btn" id="mlAnnuler">Annuler</button></div><div class="msg" id="msgMail"></div></div>';
+}
+function lireMail(){ const m = S.mailEdit; if(!m || !$("#mailEditeur")) return; m.a = $("#ml-a").value; m.sujet = $("#ml-sujet").value; m.texte = $("#ml-texte").value; }
+async function envoyerMail(){
+  lireMail(); const m = S.mailEdit;
+  const a = m.a.split(/[;,\s]+/).map(x => x.trim()).filter(Boolean);
+  if(!a.length) return msg("msgMail", "Indique au moins un destinataire.");
+  if(a.some(x => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))) return msg("msgMail", "Une adresse e-mail est invalide.");
+  if(!m.sujet.trim()) return msg("msgMail", "Objet obligatoire.");
+  const id = "ML-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const d = { id, statut: "a_envoyer", type: m.type, agence: S.agence, a, sujet: m.sujet.trim(), texte: m.texte, replyTo: S.params.societe.email || "", pieces: m.pieces, refs: m.refs || [], creeLe: new Date().toISOString(), creePar: qui() };
+  if(JSON.stringify(d).length > 950000) return msg("msgMail", "Pièces jointes trop lourdes pour un envoi (logo trop grand ? retire des copies de factures).");
+  $("#mlEnvoyer").disabled = true;
+  try{
+    await setDoc(doc(db, "stls_mails_factures", id), d);
+    if(m.apres) await m.apres(id, a);
+    S.mailEdit = null; render(); toast("E-mail en file d'envoi (" + a.join(", ") + ")", 4000);
+  }catch(e){ console.error(e); $("#mlEnvoyer").disabled = false; msg("msgMail", "Envoi refusé (" + (e.code || e.message || "erreur") + ")" + (e.code === "permission-denied" ? " : publie les règles Firestore v41." : "")); }
+}
+const signatureMail = () => { const s = S.params.societe; return "\n\nCordialement,\n" + [s.raisonSociale, s.tel, s.email].filter(Boolean).join("\n"); };
+const trace = (type, id, a, extra) => Object.assign({ type, mailId: id, a: a.join(", "), le: new Date().toISOString(), par: qui() }, extra || {});
+function mailFacture(f){
+  const p = pdfFacture(f, "base64"), cl = f.client || {}, av = f.type === "AV";
+  S.mailEdit = { type: av ? "avoir" : "facture", titre: "Envoyer " + (av ? "l'avoir " : "la facture ") + f.numero, a: cl.emails || "", pieces: [p], refs: [f.id],
+    sujet: (av ? "Avoir " : "Facture ") + f.numero + " – " + (S.params.societe.raisonSociale || ""),
+    texte: "Bonjour,\n\nVeuillez trouver ci-joint " + (av ? "notre avoir n° " + f.numero + " du " + frDate(f.dateFacture) + ", d'un montant de " + eur(f.totaux.ttc) + " TTC." : "notre facture n° " + f.numero + " du " + frDate(f.dateFacture) + ", d'un montant de " + eur(f.totaux.ttc) + " TTC, payable le " + frDate(f.echeance) + ".") + signatureMail(),
+    apres: async (id, a) => { await updateDoc(doc(db, "stls_factures", f.id), { envois: arrayUnion(trace(av ? "avoir" : "facture", id, a)) }); } };
+  render(); window.scrollTo({ top: 0, behavior: "smooth" });
+}
+function mailDevis(d){
+  const p = pdfFacture(Object.assign({}, d, { type: "DE" }), "base64"), cl = devisClient(d);
+  S.mailEdit = { type: "devis", titre: "Envoyer le devis " + d.numero, a: cl.emails || "", pieces: [p], refs: [d.id],
+    sujet: "Devis " + d.numero + (d.objet ? " – " + d.objet : "") + " – " + (S.params.societe.raisonSociale || ""),
+    texte: "Bonjour,\n\nVeuillez trouver ci-joint notre devis n° " + d.numero + (d.objet ? " (" + d.objet + ")" : "") + ", d'un montant de " + eur(d.totaux.ttc) + " TTC, valable jusqu'au " + frDate(d.validite) + ".\nPour l'accepter, merci de nous le retourner daté et signé avec la mention « Bon pour accord »." + signatureMail(),
+    apres: async (id, a) => { await updateDoc(doc(db, "stls_devis", d.id), { envois: arrayUnion(trace("devis", id, a)) }); } };
+  render(); window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+/* ---------- règlements ---------- */
+function vueReglements(){
+  return (S.admin ? formReglement() : '<div class="alerte">La saisie des règlements est réservée à un administrateur.</div>') + (S.selRg ? ficheReglement(S.reglements.find(r => r.id === S.selRg)) : "") + listeReglements();
+}
+function formReglement(){
+  const e = S.rgEdit || (S.rgEdit = { clientCode: "", date: isoJ(new Date()), montant: "", mode: S.params.mentions.modeDefaut, reference: "", aff: {} });
+  const ouvertes = e.clientCode ? facturesEmises(e.clientCode).filter(f => soldeFacture(f) > 0.004).sort((a, b) => String(a.echeance).localeCompare(String(b.echeance))) : [];
+  const credit = e.clientCode ? r2(facturesEmises(e.clientCode).filter(f => soldeFacture(f) < 0).reduce((s, f) => s - soldeFacture(f), 0)) : 0;
+  return '<div class="card" id="rgEditeur"><h2>💶 Saisir un règlement</h2><div class="grid">' +
+    '<div class="field"><label for="rg-client">Client</label><select id="rg-client"><option value="">Choisir…</option>' + S.clients.map(c => { const n = facturesEmises(c.code).filter(f => soldeFacture(f) > 0.004).length; return '<option value="' + esc(c.code) + '"' + (c.code === e.clientCode ? " selected" : "") + '>' + esc(c.nom + (n ? " – " + n + " facture(s) ouverte(s)" : "")) + '</option>'; }).join("") + '</select></div>' +
+    '<div class="field"><label for="rg-date">Date du règlement</label><input id="rg-date" type="date" value="' + esc(e.date) + '"></div>' +
+    '<div class="field"><label for="rg-montant">Montant reçu (€)</label><input id="rg-montant" inputmode="decimal" value="' + esc(e.montant) + '"></div>' +
+    '<div class="field"><label for="rg-mode">Mode</label><select id="rg-mode">' + Object.keys(MODES).map(k => '<option value="' + k + '"' + (k === e.mode ? " selected" : "") + '>' + esc(MODES[k]) + '</option>').join("") + '</select></div>' +
+    '<div class="field"><label for="rg-ref">Référence (n° de chèque, libellé du virement…)</label><input id="rg-ref" value="' + esc(e.reference) + '"></div></div>' +
+    (credit ? '<div class="alerte" style="margin-top:10px;">Ce client a ' + eur(credit) + ' de crédit (avoir sur facture déjà payée) : à rembourser ou à déduire de son règlement.</div>' : "") +
+    (e.clientCode ? '<h3>Factures ouvertes</h3><table><thead><tr><th>Facture</th><th>Date</th><th>Échéance</th><th style="text-align:right;">Reste dû</th><th style="text-align:right;">Affecté</th></tr></thead><tbody>' +
+      ouvertes.map(f => '<tr><td><b>' + esc(f.numero) + '</b> ' + '<span class="badge ' + etatPaiement(f)[1] + '">' + esc(etatPaiement(f)[0]) + '</span></td><td>' + esc(frDate(f.dateFacture)) + '</td><td>' + esc(frDate(f.echeance)) + '</td><td style="text-align:right;">' + eur(soldeFacture(f)) + '</td>' +
+        '<td style="text-align:right;"><input class="rg-aff" data-id="' + esc(f.id) + '" inputmode="decimal" value="' + esc(e.aff[f.id] == null ? "" : e.aff[f.id]) + '" style="width:100px;padding:5px;border:1px solid var(--line-strong);border-radius:6px;text-align:right;"></td></tr>').join("") +
+      (ouvertes.length ? "" : '<tr><td colspan="5" class="hint">Aucune facture ouverte : le règlement restera non affecté (acompte).</td></tr>') + '</tbody></table>' : "") +
+    '<p class="hint" id="rg-somme" style="margin-top:8px;">' + sommeRg() + '</p>' +
+    '<div class="row"><button class="btn" id="rgAuto"' + (e.clientCode ? "" : " disabled") + '>Répartir automatiquement</button><button class="btn primary" id="rgSave">Enregistrer le règlement</button></div><div class="msg" id="msgRg"></div></div>';
+}
+function sommeRg(){
+  const e = S.rgEdit || {}, m = num(e.montant), s = r2(Object.values(e.aff || {}).reduce((x, v) => x + (num(v) || 0), 0));
+  return "Affecté : <b>" + eur(s) + "</b> sur " + (m >= 0 ? eur(m) : "—") + (m >= 0 && Math.abs(m - s) > 0.004 ? " · <b>" + (m > s ? "non affecté : " + eur(r2(m - s)) : "dépassement : " + eur(r2(s - m))) + "</b>" : "");
+}
+function lireReglement(){
+  const e = S.rgEdit; if(!e || !$("#rgEditeur")) return;
+  e.date = $("#rg-date").value; e.montant = $("#rg-montant").value.trim(); e.mode = $("#rg-mode").value; e.reference = $("#rg-ref").value.trim();
+  document.querySelectorAll(".rg-aff").forEach(i => { e.aff[i.dataset.id] = i.value.trim(); });
+  const s = $("#rg-somme"); if(s) s.innerHTML = sommeRg();
+}
+function repartirRg(){
+  lireReglement(); const e = S.rgEdit; let reste = num(e.montant); if(!(reste > 0)) return msg("msgRg", "Indique d'abord le montant reçu.");
+  e.aff = {};
+  facturesEmises(e.clientCode).filter(f => soldeFacture(f) > 0.004).sort((a, b) => String(a.echeance).localeCompare(String(b.echeance))).forEach(f => { const a = r2(Math.min(reste, soldeFacture(f))); if(a > 0){ e.aff[f.id] = fr(a); reste = r2(reste - a); } });
+  render();
+}
+async function enregistrerReglement(){
+  lireReglement(); const e = S.rgEdit, m = r2(num(e.montant));
+  if(!e.clientCode) return msg("msgRg", "Choisis le client.");
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(e.date) || e.date > isoJ(new Date())) return msg("msgRg", "Date invalide (pas dans le futur).");
+  if(!(m > 0)) return msg("msgRg", "Montant invalide.");
+  const aff = [];
+  for(const id of Object.keys(e.aff)){
+    if(e.aff[id] === "") continue; const v = r2(num(e.aff[id])), f = S.factures.find(x => x.id === id);
+    if(!(v >= 0) || !f) return msg("msgRg", "Montant affecté invalide."); if(v === 0) continue;
+    if(v > soldeFacture(f) + 0.004) return msg("msgRg", "Sur " + f.numero + ", l'affectation dépasse le reste dû (" + eur(soldeFacture(f)) + ").");
+    aff.push({ factureId: id, numero: f.numero, montant: v });
+  }
+  const s = r2(aff.reduce((x, a) => x + a.montant, 0));
+  if(s > m + 0.004) return msg("msgRg", "Le total affecté dépasse le montant reçu.");
+  const na = r2(m - s), cl = clientInstantane(e.clientCode);
+  if(!confirm("Enregistrer le règlement de " + cl.nom + " : " + eur(m) + " (" + MODES[e.mode] + ") ?\n" + (aff.length ? aff.map(a => "• " + a.numero + " : " + eur(a.montant)).join("\n") : "Aucune facture") + (na > 0 ? "\n\n" + eur(na) + " restera non affecté (acompte / trop-perçu)." : ""))) return;
+  const id = "RG-" + S.agence + "-" + Date.now().toString(36);
+  const rg = { id, agence: S.agence, clientCode: e.clientCode, clientNom: cl.nom, compte: cl.compte, date: e.date, montant: m, mode: e.mode, reference: e.reference, affectations: aff, nonAffecte: na, statut: "valide", creeLe: new Date().toISOString(), creePar: qui() };
+  try{
+    await setDoc(doc(db, "stls_reglements", id), rg);
+    for(const a of aff) await updateDoc(doc(db, "stls_factures", a.factureId), { reglements: arrayUnion({ id, date: e.date, montant: a.montant, mode: e.mode, reference: e.reference }) });
+  }catch(err){ console.error(err); return msg("msgRg", "Enregistrement refusé (" + (err.code || "erreur") + ")" + (err.code === "permission-denied" ? " : publie les règles Firestore v41." : "")); }
+  S.rgEdit = null; S.selRg = id; render(); toast("Règlement enregistré");
+}
+function ficheReglement(r){
+  if(!r) return "";
+  const an = r.statut === "annule";
+  return '<div class="card" style="border:2px solid var(--accent);"><h2>Règlement du ' + esc(frDate(r.date)) + ' – ' + esc(r.clientNom) + (an ? ' <span class="badge b-off">annulé</span>' : "") + '</h2>' +
+    '<p class="hint">' + eur(r.montant) + ' · ' + esc(MODES[r.mode] || r.mode) + (r.reference ? ' · ' + esc(r.reference) : "") + ' · saisi le ' + esc(new Date(r.creeLe).toLocaleString("fr-FR")) + ' par ' + esc(r.creePar || "?") + '</p>' +
+    (an ? '<div class="alerte">Annulé le ' + esc(new Date(r.annuleLe).toLocaleString("fr-FR")) + ' par ' + esc(r.annulePar || "?") + ' – motif : ' + esc(r.motif || "") + '</div>' : "") +
+    '<table><tbody>' + (r.affectations || []).map(a => '<tr><td>Facture ' + esc(a.numero) + '</td><td style="text-align:right;">' + eur(a.montant) + '</td></tr>').join("") + (r.nonAffecte > 0 ? '<tr><td><i>Non affecté</i></td><td style="text-align:right;">' + eur(r.nonAffecte) + '</td></tr>' : "") + '</tbody></table>' +
+    '<div class="row" style="margin-top:10px;">' + (!an && S.admin ? '<button class="btn danger" id="rgAnnuler">Annuler ce règlement</button>' : "") + '<button class="btn" id="rgFermer">Fermer</button></div><div class="msg" id="msgRgFiche"></div></div>';
+}
+async function annulerReglement(r){
+  const motif = prompt("Annuler le règlement de " + r.clientNom + " (" + eur(r.montant) + " du " + frDate(r.date) + ") ?\n\nLes factures concernées redeviennent dues. Motif obligatoire (chèque impayé, erreur de saisie…) :", "");
+  if(motif === null) return; if(motif.trim().length < 3) return msg("msgRgFiche", "Motif obligatoire.");
+  try{
+    for(const a of r.affectations || []){
+      const s = await getDoc(doc(db, "stls_factures", a.factureId)); if(!s.exists()) continue;
+      await updateDoc(doc(db, "stls_factures", a.factureId), { reglements: (s.data().reglements || []).filter(x => x.id !== r.id) });
+    }
+    await updateDoc(doc(db, "stls_reglements", r.id), { statut: "annule", annuleLe: new Date().toISOString(), annulePar: qui(), motif: motif.trim() });
+    render(); toast("Règlement annulé");
+  }catch(e){ console.error(e); msg("msgRgFiche", "Annulation refusée (" + (e.code || "erreur") + ")"); }
+}
+function listeReglements(){
+  const q = (S.rFiltre || "").toLowerCase();
+  const l = S.reglements.filter(r => !q || [r.clientNom, r.reference, (r.affectations || []).map(a => a.numero).join(" "), r.montant].join(" ").toLowerCase().includes(q)).sort((a, b) => String(b.date + b.creeLe).localeCompare(String(a.date + a.creeLe))).slice(0, 200);
+  return '<div class="card"><h2>Règlements reçus</h2><div class="field" style="max-width:360px;"><input id="rFiltre" placeholder="Client, référence, n° de facture…" value="' + esc(S.rFiltre || "") + '"></div>' +
+    '<table><thead><tr><th>Date</th><th>Client</th><th>Mode</th><th>Factures</th><th style="text-align:right;">Montant</th></tr></thead><tbody>' +
+    l.map(r => '<tr class="clic" data-rg="' + esc(r.id) + '"' + (r.statut === "annule" ? ' style="opacity:.5;text-decoration:line-through;"' : "") + '><td>' + esc(frDate(r.date)) + '</td><td>' + esc(r.clientNom) + '</td><td>' + esc(MODES[r.mode] || r.mode) + (r.reference ? '<br><span class="hint" style="margin:0;">' + esc(r.reference) + '</span>' : "") + '</td>' +
+      '<td>' + esc((r.affectations || []).map(a => a.numero).join(", ")) + (r.nonAffecte > 0 ? ' <span class="badge b-warn">' + eur(r.nonAffecte) + ' non affecté</span>' : "") + '</td><td style="text-align:right;">' + eur(r.montant) + '</td></tr>').join("") +
+    (l.length ? "" : '<tr><td colspan="5" class="hint">Aucun règlement.</td></tr>') + '</tbody></table></div>';
+}
+
+/* ---------- échéances et relances ---------- */
+function situationClients(){
+  const par = {};
+  facturesEmises().forEach(f => {
+    const r = soldeFacture(f); if(Math.abs(r) < 0.005) return;
+    const c = par[f.clientCode] || (par[f.clientCode] = { code: f.clientCode, nom: f.clientNom || f.clientCode, b: [0, 0, 0, 0, 0], total: 0, fs: [], niveau: 0, derniere: "" });
+    const j = joursRetard(f), k = r < 0 ? 4 : j <= 0 ? 0 : j <= 30 ? 1 : j <= 60 ? 2 : 3;
+    c.b[k] = r2(c.b[k] + r); c.total = r2(c.total + r); c.fs.push(f);
+    (f.envois || []).filter(x => x.type === "relance").forEach(x => { if(r > 0 && +x.niveau > c.niveau) c.niveau = +x.niveau; if(x.le > c.derniere) c.derniere = x.le; });
+  });
+  return Object.values(par).sort((a, b) => (b.b[3] + b.b[2] + b.b[1]) - (a.b[3] + a.b[2] + a.b[1]) || b.total - a.total);
+}
+function vueEcheances(){
+  const L = situationClients(), T = [0, 0, 0, 0, 0, 0]; L.forEach(c => { c.b.forEach((v, i) => { T[i] = r2(T[i] + v); }); T[5] = r2(T[5] + c.total); });
+  const sel = L.find(c => c.code === S.echClient);
+  const cel = v => '<td style="text-align:right;">' + (Math.abs(v) > 0.004 ? eur(v) : '<span class="hint">–</span>') + '</td>';
+  return (sel ? ficheEcheances(sel) : "") + '<div class="card"><h2>⏰ Balance âgée des clients – agence ' + esc(S.agence) + '</h2>' +
+    '<p class="hint">Reste dû des factures émises, avoirs et règlements déduits, par ancienneté du retard. Clique sur un client pour son relevé et ses relances.</p>' +
+    '<table><thead><tr><th>Client</th><th style="text-align:right;">Non échu</th><th style="text-align:right;">1 à 30 j</th><th style="text-align:right;">31 à 60 j</th><th style="text-align:right;">+ 60 j</th><th style="text-align:right;">Crédits</th><th style="text-align:right;">Total dû</th><th>Relance</th></tr></thead><tbody>' +
+    L.map(c => '<tr class="clic" data-ech="' + esc(c.code) + '"' + (c.code === S.echClient ? ' style="background:var(--accent-light);"' : "") + '><td><b>' + esc(c.nom) + '</b><br><span class="hint" style="margin:0;">' + c.fs.length + ' facture(s)</span></td>' + c.b.map(cel).join("") + '<td style="text-align:right;"><b>' + eur(c.total) + '</b></td><td>' + (c.niveau ? '<span class="badge b-warn">' + esc(NIVEAUX[c.niveau]) + '</span><br><span class="hint" style="margin:0;">' + esc(frDate(c.derniere)) + '</span>' : "") + '</td></tr>').join("") +
+    (L.length ? '<tr style="background:#efeee8;"><td><b>Total</b></td>' + T.slice(0, 5).map(cel).join("") + '<td style="text-align:right;"><b>' + eur(T[5]) + '</b></td><td></td></tr>' : '<tr><td colspan="8" class="hint">Aucune facture en attente de règlement.</td></tr>') + '</tbody></table></div>';
+}
+function ficheEcheances(c){
+  const retard = c.fs.filter(f => soldeFacture(f) > 0.004 && joursRetard(f) > 0), prop = Math.min(3, c.niveau + 1);
+  return '<div class="card" style="border:2px solid var(--accent);"><h2>' + esc(c.nom) + ' <span class="hint">(' + esc(c.code) + ')</span></h2>' +
+    '<table><thead><tr><th>Facture</th><th>Date</th><th>Échéance</th><th style="text-align:right;">TTC</th><th style="text-align:right;">Reste dû</th><th>État</th><th>Relances</th></tr></thead><tbody>' +
+    c.fs.sort((a, b) => String(a.echeance).localeCompare(String(b.echeance))).map(f => { const e = etatPaiement(f), rl = (f.envois || []).filter(x => x.type === "relance");
+      return '<tr><td><b>' + esc(f.numero) + '</b></td><td>' + esc(frDate(f.dateFacture)) + '</td><td>' + esc(frDate(f.echeance)) + '</td><td style="text-align:right;">' + eur(f.totaux.ttc) + '</td><td style="text-align:right;"><b>' + eur(soldeFacture(f)) + '</b></td><td><span class="badge ' + e[1] + '">' + esc(e[0]) + '</span></td><td>' + esc(rl.map(x => NIVEAUX[x.niveau] + " (" + frDate(x.le) + ")").join(", ")) + '</td></tr>'; }).join("") +
+    '</tbody></table><p class="hint" style="margin-top:8px;">Total dû : <b>' + eur(c.total) + '</b>' + (retard.length ? ' · dont échu : <b>' + eur(r2(retard.reduce((s, f) => s + soldeFacture(f), 0))) + '</b>' : "") + '</p>' +
+    '<div class="row" style="margin-top:6px;"><button class="btn" id="eReleve">📄 Relevé de compte (PDF)</button>' + (S.admin ? '<button class="btn" id="eReleveMail">✉ Envoyer le relevé</button>' : "") + '</div>' +
+    (retard.length ? '<h3>Relance des ' + retard.length + ' facture(s) échue(s)</h3><div class="row"><select id="e-niveau" style="padding:8px;border:1px solid var(--line-strong);border-radius:9px;">' + [1, 2, 3].map(n => '<option value="' + n + '"' + (n === prop ? " selected" : "") + '>' + NIVEAUX[n] + '</option>').join("") + '</select>' +
+      '<button class="btn" id="eLettre">📄 Lettre (PDF)</button>' + (S.admin ? '<button class="btn primary" id="eRelancer">✉ Relancer par e-mail</button>' : "") + '</div>' +
+      '<p class="hint" style="margin-top:6px;">La mise en demeure s\'envoie aussi en recommandé avec accusé de réception (imprime la lettre) : c\'est la preuve demandée avant une injonction de payer.</p>' : "") +
+    '<div class="row" style="margin-top:10px;"><button class="btn" id="eFermer">Fermer</button></div><div class="msg" id="msgEch"></div></div>';
+}
+const TEXTES_RELANCE = {
+  0: (tot) => ["Veuillez trouver ci-dessous le relevé de votre compte à ce jour, soit " + tot + " TTC restant dû."],
+  1: (tot) => ["Sauf erreur ou omission de notre part, le règlement des factures ci-dessous, arrivées à échéance, ne nous est pas parvenu, soit " + tot + " TTC.", "Nous vous remercions de bien vouloir procéder à leur règlement dans les meilleurs délais. Si votre paiement a été émis entre-temps, merci de ne pas tenir compte de ce courrier."],
+  2: (tot, m) => ["Malgré notre précédent rappel, les factures ci-dessous restent impayées, soit " + tot + " TTC.", "Nous vous demandons de procéder à leur règlement sous huit jours. Nous vous rappelons qu'en application de nos conditions de paiement, " + (m.penalites ? m.penalites.charAt(0).toLowerCase() + m.penalites.slice(1).replace(/\.$/, "") : "des pénalités de retard sont exigibles") + ", ainsi qu'une indemnité forfaitaire pour frais de recouvrement de " + (m.indemnite || 40) + " € par facture."],
+  3: (tot, m) => ["Malgré nos relances restées sans effet, la somme de " + tot + " TTC reste due au titre des factures ci-dessous.", "Par la présente, nous vous mettons en demeure de régler cette somme sous huit jours à compter de la réception de ce courrier. À défaut, nous engagerons sans autre avis une procédure de recouvrement judiciaire.", "S'ajoutent à cette somme les pénalités de retard au taux de trois fois le taux d'intérêt légal et l'indemnité forfaitaire pour frais de recouvrement de " + (m.indemnite || 40) + " € par facture (article L441-10 du Code de commerce)."]
+};
+function pdfRelance(code, niveau, sortie){
+  if(!window.jspdf){ toast("Générateur PDF indisponible (connexion ?)"); return null; }
+  const s = S.params.societe, m = S.params.mentions, cl = clientInstantane(code);
+  const fs = facturesEmises(code).filter(f => niveau ? soldeFacture(f) > 0.004 && joursRetard(f) > 0 : Math.abs(soldeFacture(f)) > 0.004).sort((a, b) => String(a.echeance).localeCompare(String(b.echeance)));
+  const tot = r2(fs.reduce((x, f) => x + soldeFacture(f), 0));
+  const { jsPDF } = window.jspdf, d = new jsPDF({ unit: "mm", format: "a4" }), e2 = v => (r2(v)).toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " €";
+  const W = 210, M = 18; let y = 16;
+  if(s.logo){ try{ const p = d.getImageProperties(s.logo), h = 16, w = Math.min(55, p.width * h / p.height); d.addImage(s.logo, s.logo.indexOf("image/png") > 0 ? "PNG" : "JPEG", M, y, w, h); y += 19; }catch(e){} }
+  d.setFont("helvetica", "bold"); d.setFontSize(12); d.text(s.raisonSociale || "", M, y + 2); d.setFont("helvetica", "normal"); d.setFontSize(9);
+  d.text([s.adresse1, s.adresse2, [s.cp, s.ville].filter(Boolean).join(" "), [s.tel, s.email].filter(Boolean).join(" · ")].filter(Boolean), M, y + 7);
+  d.setFontSize(10.5); d.setFont("helvetica", "bold"); d.text(d.splitTextToSize(cl.nom || "", 80), 112, 50); d.setFont("helvetica", "normal"); d.setFontSize(9.5);
+  d.text([cl.adresse1, cl.adresse2, [cl.cp, cl.ville].filter(Boolean).join(" ")].filter(Boolean), 112, 56);
+  y = 84; d.text((s.ville ? s.ville.toLowerCase().replace(/(^|[\s\-'])(\S)/g, (x, a, b) => a + b.toUpperCase()) + ", le " : "Le ") + new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }), W - M, y, { align: "right" });
+  y += 10; d.setFont("helvetica", "bold"); d.setFontSize(11);
+  d.text("Objet : " + (niveau === 3 ? "MISE EN DEMEURE DE PAYER" : niveau === 2 ? "Deuxième relance – factures impayées" : niveau === 1 ? "Rappel – factures échues" : "Relevé de compte au " + frDate(isoJ(new Date()))), M, y);
+  d.setFont("helvetica", "normal"); d.setFontSize(9.5); y += 6; d.text("Code client : " + code + (niveau === 3 ? " · Lettre recommandée avec accusé de réception" : ""), M, y); y += 9;
+  d.text("Madame, Monsieur,", M, y); y += 7;
+  TEXTES_RELANCE[niveau](e2(tot), m).forEach(p => { const t = d.splitTextToSize(p, W - 2 * M); d.text(t, M, y); y += t.length * 4.6 + 2.5; });
+  y += 2; d.setFillColor(235, 238, 232); d.rect(M, y - 4, W - 2 * M, 7, "F"); d.setFont("helvetica", "bold"); d.setFontSize(8.5);
+  d.text("Facture", M + 2, y); d.text("Date", 62, y); d.text("Échéance", 86, y); d.text("Retard", 118, y, { align: "right" }); d.text("Montant TTC", 150, y, { align: "right" }); d.text("Reste dû", W - M - 1, y, { align: "right" }); d.setFont("helvetica", "normal"); y += 6;
+  fs.forEach(f => {
+    if(y > 262){ d.addPage(); y = 20; }
+    const j = joursRetard(f); d.text(f.numero, M + 2, y); d.text(frDate(f.dateFacture), 62, y); d.text(frDate(f.echeance), 86, y); d.text(j > 0 ? j + " j" : "", 118, y, { align: "right" }); d.text(e2(f.totaux.ttc), 150, y, { align: "right" }); d.text(e2(soldeFacture(f)), W - M - 1, y, { align: "right" });
+    y += 5.5; d.setDrawColor(225); d.line(M, y - 3.6, W - M, y - 3.6); d.setDrawColor(0);
+  });
+  d.setFont("helvetica", "bold"); d.text("Total restant dû", 118, y + 1, { align: "right" }); d.text(e2(tot), W - M - 1, y + 1, { align: "right" }); d.setFont("helvetica", "normal"); y += 10;
+  if(y > 240){ d.addPage(); y = 20; }
+  d.setFontSize(9); const pay = d.splitTextToSize("Règlement par " + (MODES[cl.mode] || "virement").toLowerCase() + (s.iban ? " – IBAN " + s.iban.replace(/(.{4})/g, "$1 ").trim() + (s.bic ? " · BIC " + s.bic : "") : "") + ", en rappelant les numéros de factures.", W - 2 * M);
+  d.text(pay, M, y); y += pay.length * 4.4 + 5;
+  d.text("Nous vous prions d'agréer, Madame, Monsieur, nos salutations distinguées.", M, y); y += 14; d.text(s.raisonSociale || "", W - M - 50, y);
+  d.setFontSize(7); d.setTextColor(110); d.text(d.splitTextToSize([s.raisonSociale, s.formeJuridique ? s.formeJuridique + (s.capital ? " au capital de " + s.capital + " €" : "") : "", s.rcs, s.siren ? "SIREN " + s.siren : "", s.tvaIntra ? "TVA " + s.tvaIntra : ""].filter(Boolean).join(" · "), W - 2 * M), W / 2, 289, { align: "center" }); d.setTextColor(0);
+  const nom = (niveau ? NIVEAUX[niveau] : "Relevé de compte") + " - " + (cl.nom || code) + " - " + isoJ(new Date()) + ".pdf";
+  if(sortie === "base64") return { nom: nom.replace(/[\\/:*?"<>|]+/g, " "), base64: d.output("datauristring").split(",")[1], factures: fs, total: tot };
+  const a = document.createElement("a"); a.href = URL.createObjectURL(d.output("blob")); a.download = nom.replace(/[\\/:*?"<>|]+/g, " "); document.body.appendChild(a); a.click(); a.remove();
+  return { factures: fs, total: tot };
+}
+function mailRelance(code, niveau){
+  const r = pdfRelance(code, niveau, "base64"); if(!r) return;
+  if(!r.factures.length) return msg("msgEch", niveau ? "Aucune facture échue à relancer." : "Aucune facture ouverte.");
+  const cl = clientInstantane(code), pieces = [{ nom: r.nom, base64: r.base64 }];
+  if(niveau) r.factures.forEach(f => pieces.push(pdfFacture(f, "base64")));
+  const intro = { 0: "Veuillez trouver ci-joint le relevé de votre compte : " + eur(r.total) + " TTC restent dus à ce jour.",
+    1: "Sauf erreur de notre part, les factures suivantes, échues, restent impayées :",
+    2: "Malgré notre précédent rappel, les factures suivantes restent impayées. Merci de procéder à leur règlement sous huit jours :",
+    3: "Vous trouverez ci-joint notre mise en demeure de payer sous huit jours les factures suivantes :" }[niveau];
+  S.mailEdit = { type: niveau ? "relance" : "releve", titre: (niveau ? NIVEAUX[niveau] : "Relevé de compte") + " – " + cl.nom, a: cl.emails || "", pieces, refs: r.factures.map(f => f.id),
+    avert: niveau === 3 ? "Pense à envoyer aussi la lettre de mise en demeure en recommandé avec accusé de réception." : "",
+    sujet: (niveau === 3 ? "MISE EN DEMEURE" : niveau === 2 ? "2e relance" : niveau === 1 ? "Rappel" : "Relevé de compte") + " – factures " + (S.params.societe.raisonSociale || "") + " – " + eur(r.total),
+    texte: "Bonjour,\n\n" + intro + (niveau ? "\n" + r.factures.map(f => "- facture n° " + f.numero + " du " + frDate(f.dateFacture) + ", échue le " + frDate(f.echeance) + " : " + eur(soldeFacture(f)) + " restant dû").join("\n") + "\n\nTotal : " + eur(r.total) + " TTC. Copies des factures jointes." + (S.params.societe.iban ? "\nIBAN : " + S.params.societe.iban.replace(/(.{4})/g, "$1 ").trim() : "") + "\nSi votre règlement est déjà parti, merci de ne pas tenir compte de ce message." : "") + signatureMail(),
+    apres: niveau ? async (id, a) => { for(const f of r.factures) await updateDoc(doc(db, "stls_factures", f.id), { envois: arrayUnion(trace("relance", id, a, { niveau })) }); } : null };
+  render(); window.scrollTo({ top: 0, behavior: "smooth" });
+}
+function blocPaiement(f){
+  if(f.statut !== "emise" || f.type !== "FA") return "";
+  const e = etatPaiement(f), rg = f.reglements || [], env = f.envois || [];
+  const stMail = id => { const m = S.mails.find(x => x.id === id); return !m ? "" : m.statut === "envoye" ? ' <span class="badge b-ok">envoyé</span>' : m.statut === "erreur" ? ' <span class="badge b-warn" title="' + esc(m.erreur || "") + '">échec</span>' : ' <span class="badge b-off">en attente</span>'; };
+  return '<h3>Règlement <span class="badge ' + e[1] + '">' + esc(e[0]) + '</span></h3><p class="hint">Reste dû : <b>' + eur(soldeFacture(f)) + '</b>' + ((f.avoirs || []).length ? ' (avoirs déduits)' : "") + '</p>' +
+    (rg.length ? '<table><tbody>' + rg.map(r => '<tr><td>' + esc(frDate(r.date)) + '</td><td>' + esc(MODES[r.mode] || r.mode) + (r.reference ? ' · ' + esc(r.reference) : "") + '</td><td style="text-align:right;">' + eur(r.montant) + '</td></tr>').join("") + '</tbody></table>' : "") +
+    (env.length ? '<p class="hint" style="margin-top:6px;">Envois : ' + env.map(x => esc((x.type === "relance" ? NIVEAUX[x.niveau] : "facture") + " le " + frDate(x.le) + " à " + x.a) + stMail(x.mailId)).join(" · ") + '</p>' : "");
+}
+
 /* ---------- enregistrement des paramètres ---------- */
 const qui = () => (S.compte && (S.compte.name || S.compte.email)) || (S.me && S.me.email) || "";
 function msg(id, t, ok){ const e = $("#" + id); if(e){ e.textContent = t; e.className = "msg " + (ok ? "ok" : "err"); } return false; }
@@ -822,6 +1092,15 @@ $("#vue").addEventListener("click", ev => {
   if(id === "btnArticle") return enregistrerArticle();
   if(id === "btnArticleFermer"){ S.selArticle = null; return render(); }
   if(id === "btnArticleSuppr") return supprimerArticle();
+  if(S.mailEdit && t.closest("#mailEditeur")){ if(id === "mlEnvoyer") return envoyerMail(); if(id === "mlAnnuler"){ S.mailEdit = null; return render(); } return; }
+  if(t.closest("#rgEditeur")){ if(id === "rgAuto") return repartirRg(); if(id === "rgSave") return enregistrerReglement(); return; }
+  if(id === "rgFermer"){ S.selRg = ""; return render(); }
+  if(id === "rgAnnuler"){ const r = S.reglements.find(x => x.id === S.selRg); if(r) return annulerReglement(r); return; }
+  if(id === "eFermer"){ S.echClient = ""; return render(); }
+  if(id === "eReleve"){ const r = pdfRelance(S.echClient, 0); if(r && !r.factures.length) msg("msgEch", "Aucune facture ouverte."); return; }
+  if(id === "eReleveMail") return mailRelance(S.echClient, 0);
+  if(id === "eLettre") return pdfRelance(S.echClient, +$("#e-niveau").value);
+  if(id === "eRelancer") return mailRelance(S.echClient, +$("#e-niveau").value);
   if(id === "dNouveau"){ S.devisEdit = nouveauDevis(); render(); window.scrollTo({ top: 0, behavior: "smooth" }); return; }
   if(t.dataset.donglet){ S.dOnglet = t.dataset.donglet; return render(); }
   if(S.devisEdit && t.closest("#devisEditeur")){
@@ -833,6 +1112,7 @@ $("#vue").addEventListener("click", ev => {
     if(id === "dEnregistrer") return enregistrerDevis();
     if(id === "dFinaliser") return finaliserDevis();
     if(id === "dPdf"){ const err = verifDevis(S.devisEdit); if(err) return msg("msgDevis", err); return pdfFacture(Object.assign({}, S.devisEdit, { type: "DE", validite: ajoutJours(S.devisEdit.dateDevis, S.devisEdit.validiteJours) })); }
+    if(id === "dMail") return mailDevis(S.devisEdit);
     if(id === "dAccepte") return statutDevis("accepte");
     if(id === "dRefuse") return statutDevis("refuse");
     if(id === "dRouvrir") return statutDevis("envoye");
@@ -848,10 +1128,13 @@ $("#vue").addEventListener("click", ev => {
   if(fsel && (id === "fApercu" || id === "fPdf")) return pdfFacture(fsel);
   if(fsel && id === "fSupprBrouillon") return supprimerBrouillon(fsel);
   if(fsel && id === "fAvoir") return creerAvoir(fsel);
+  if(fsel && id === "fMail") return mailFacture(fsel);
   if(fsel && id === "fSauverAvoir") return sauverLignesAvoir(fsel);
   if(fsel && t.classList.contains("fl-suppr")){ const L = fsel.lignes.filter((x, i) => i !== +t.dataset.i); if(!L.length) return msg("msgFacture", "Garde au moins une ligne."); fsel.lignes = L; return render(); }
   const tr = t.closest("tr.clic"); if(!tr) return;
   if(tr.dataset.client){ S.selClient = tr.dataset.client; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  if(tr.dataset.rg){ S.selRg = tr.dataset.rg; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  if(tr.dataset.ech){ S.echClient = tr.dataset.ech; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
   if(tr.dataset.devis){ S.devisEdit = JSON.parse(JSON.stringify(S.devis.find(x => x.id === tr.dataset.devis))); render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
   if(tr.dataset.facture){ S.selFacture = tr.dataset.facture; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
   if(tr.dataset.article){ S.selArticle = JSON.parse(JSON.stringify(S.articles.find(x => x.code === tr.dataset.article))); render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
@@ -859,6 +1142,9 @@ $("#vue").addEventListener("click", ev => {
 $("#vue").addEventListener("input", ev => {
   const t = ev.target;
   if(t.closest && t.closest("#devisEditeur")) return lireDevis();
+  if(t.closest && t.closest("#mailEditeur")) return lireMail();
+  if(t.closest && t.closest("#rgEditeur")) return lireReglement();
+  if(t.id === "rFiltre"){ S.rFiltre = t.value; const pos = t.selectionStart; render(); const f = $("#rFiltre"); f.focus(); f.setSelectionRange(pos, pos); return; }
   if(t.id === "dFiltre"){ S.dFiltre = t.value; const pos = t.selectionStart; render(); const f = $("#dFiltre"); f.focus(); f.setSelectionRange(pos, pos); return; }
   if(t.id === "fFiltre"){ S.fFiltre = t.value; const pos = t.selectionStart; render(); const f = $("#fFiltre"); f.focus(); f.setSelectionRange(pos, pos); return; }
   if(t.id === "filtreClients"){ S.filtre = t.value; const pos = t.selectionStart; render(); const f = $("#filtreClients"); f.focus(); f.setSelectionRange(pos, pos); return; }
@@ -866,12 +1152,14 @@ $("#vue").addEventListener("input", ev => {
   if(m){ const k = m[1], x = { prefixe: ($("#n-" + k + "-prefixe").value || "").toUpperCase(), annuel: $("#n-" + k + "-annuel").checked, chiffres: parseInt($("#n-" + k + "-chiffres").value, 10) || 5, prochain: parseInt($("#n-" + k + "-prochain").value, 10) || 1 }; $("#n-" + k + "-apercu").textContent = numeroApercuAvec(x); }
 });
 $("#vue").addEventListener("change", ev => {
+  if(ev.target.id === "rg-client"){ lireReglement(); S.rgEdit.clientCode = ev.target.value; S.rgEdit.aff = {}; return render(); }
+  if(ev.target.closest && ev.target.closest("#rgEditeur")) return lireReglement();
   if(ev.target.closest && ev.target.closest("#devisEditeur")){ lireDevis(); if(ev.target.id === "dv-client" || ev.target.classList.contains("dl-cat")) render(); return; }
   if(ev.target.id === "s-logoFichier") lireLogo(ev.target.files[0]);
   if(/^n-(FA|AV|DE)-annuel$/.test(ev.target.id)) ev.target.dispatchEvent(new Event("input", { bubbles: true }));
   if(ev.target.id === "ar-type"){ const c = $("#ar-compte"); if(ev.target.value === "marchandise" && [...c.options].some(o => o.value === "707")) c.value = "707"; }
 });
-$("#agence").addEventListener("change", ev => { S.agence = ev.target.value; S.selClient = ""; S.devisEdit = null; S.selFacture = ""; try{ localStorage.setItem("stls-fact-agence", S.agence); }catch(e){} ecouterAgence(); });
+$("#agence").addEventListener("change", ev => { S.agence = ev.target.value; S.selClient = ""; S.devisEdit = null; S.selFacture = ""; S.rgEdit = null; S.selRg = ""; S.echClient = ""; S.mailEdit = null; try{ localStorage.setItem("stls-fact-agence", S.agence); }catch(e){} ecouterAgence(); });
 
 /* ---------- connexion et données ---------- */
 function couper(){ ecoutes.forEach(u => { try{ u(); }catch(e){} }); ecoutes = []; }
@@ -886,6 +1174,11 @@ function ecouterAgence(){
     S.factures = s.docs.map(d => d.data());
     const a = document.activeElement; if(!(a && a.closest && a.closest("#vue") && (a.tagName === "INPUT" || a.tagName === "TEXTAREA"))) render(); else tuiles();
   }, e => { console.error(e); if(e.code === "permission-denied") toast("Factures : accès refusé, publie les règles Firestore v39.", 7000); }));
+  const rafraichir = () => { const a = document.activeElement; if(!(a && a.closest && a.closest("#vue") && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.tagName === "SELECT"))) render(); else tuiles(); };
+  ecouteAgence.push(onSnapshot(query(collection(db, "stls_reglements"), where("agence", "==", S.agence)), s => { S.reglements = s.docs.map(d => d.data()); rafraichir(); },
+    e => { console.error(e); if(e.code === "permission-denied") toast("Règlements : accès refusé, publie les règles Firestore v41.", 7000); }));
+  ecouteAgence.push(onSnapshot(query(collection(db, "stls_mails_factures"), where("agence", "==", S.agence)), s => { S.mails = s.docs.map(d => { const x = d.data(); delete x.pieces; return x; }); rafraichir(); },
+    e => console.error(e)));
   ecouteAgence.push(onSnapshot(query(collection(db, "stls_devis"), where("agence", "==", S.agence)), s => {
     S.devis = s.docs.map(d => d.data());
     const a = document.activeElement; if(!(a && a.closest && a.closest("#vue") && (a.tagName === "INPUT" || a.tagName === "TEXTAREA"))) render(); else tuiles();
@@ -927,7 +1220,7 @@ onAuthStateChanged(auth, user => {
   if(!user){ $("#login").hidden = false; $("#app").hidden = true; return; }
   $("#login").hidden = true; $("#app").hidden = false; $("#who").textContent = user.email; demarrer(user);
 });
-window.__fact = { S, render, natureOp, devisClient, numeroApercu, tvaDepuisSiren, fusion, totaux, echeanceDe, emettre, pdfFacture };   // tests
+window.__fact = { S, render, soldeFacture, etatPaiement, pdfRelance, natureOp, devisClient, numeroApercu, tvaDepuisSiren, fusion, totaux, echeanceDe, emettre, pdfFacture };   // tests
 </script>
 </body>
 </html>

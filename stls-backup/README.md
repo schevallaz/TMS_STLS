@@ -127,6 +127,11 @@ Puis relance l'agent (voir « Mise à jour »). Tant que la boîte n'est pas ré
 
 ⚠ Ce fichier contient un mot de passe : il reste dans `secrets/`, jamais dans GitHub.
 
+## E-mails du module Facturation (agent 1.3.0)
+Depuis Facturation (factures, avoirs, devis, relances, relevés de compte), le bouton « ✉ Envoyer par e-mail » dépose le message dans `stls_mails_factures`. L'agent actif l'envoie dans la minute avec **la même boîte mail que les POD** (`secrets/smtp.env`). Les réponses vont à l'e-mail de la société réglé dans Facturation › Société et mentions.
+
+Après l'envoi, le TMS affiche « envoyé » sur la facture, et les PDF joints sont retirés de la base (ils se régénèrent dans le TMS). En cas d'échec, l'agent réessaie à chaque tour ; après 5 échecs, le TMS affiche « échec » avec le message d'erreur.
+
 ## Mise à jour
 ```sh
 cd /volume1/docker/stls-tms && sudo git pull
@@ -151,6 +156,7 @@ Le rapport affiché après chaque restauration compte les documents par type et 
 
 ## Tests
 
+`node test/test-mails-factures.js` : e-mails du module Facturation (envoi, pièces jointes, 5 essais).
 `node test/test-pod.js` : envoi des POD (réglage client, attente des signatures, envoi unique, lien des photos, PDF).
 ```sh
 npm install && npm test
