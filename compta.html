@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Comptabilité – STLS</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📊</text></svg>">
+<style>
+:root{
+  --ink:#1c1c1a; --ink-soft:#5f5e5a; --line:#dcdad2; --line-strong:#b4b2a9;
+  --bg:#f6f5f0; --card:#fff; --accent:#0f6e56; --accent-light:#e1f5ee;
+  --danger:#a32d2d; --danger-light:#fcebeb; --warn:#9a6700; --warn-light:#fff3cd;
+}
+*{box-sizing:border-box;}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);}
+.app{max-width:980px;margin:0 auto;padding:12px 12px 60px;}
+header.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 4px;}
+header.top h1{font-size:19px;margin:0;}
+header.top .sp{flex:1;}
+header.top small{color:var(--ink-soft);}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px;}
+.card h2{font-size:16px;margin:0 0 10px;}
+.card h3{font-size:14px;margin:16px 0 8px;color:var(--accent);}
+.hint{font-size:12.5px;color:var(--ink-soft);margin:0 0 8px;}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px 14px;}
+.field label{display:block;font-size:12.5px;color:var(--ink-soft);margin-bottom:4px;font-weight:600;}
+.field input,.field select,.field textarea{width:100%;padding:9px 10px;border:1px solid var(--line-strong);border-radius:9px;font-size:14.5px;background:#fff;font-family:inherit;}
+.field input:disabled,.field select:disabled,.field textarea:disabled{background:#f1f0ea;color:var(--ink-soft);}
+.btn{padding:10px 14px;border-radius:10px;border:1px solid var(--line-strong);background:#fff;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;}
+.btn.danger{color:var(--danger);border-color:#e3b3ad;}
+.btn:disabled{opacity:.5;cursor:default;}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+.tuiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin-bottom:14px;}
+.tuile{display:flex;flex-direction:column;gap:2px;text-align:left;padding:12px 14px;border:1px solid var(--line-strong);border-radius:12px;background:#fff;cursor:pointer;font-family:inherit;min-height:80px;position:relative;}
+.tuile .ic{font-size:22px;} .tuile .tt{font-weight:700;font-size:14.5px;margin-top:4px;} .tuile .st{font-size:12px;color:var(--ink-soft);}
+.tuile .nb{position:absolute;top:10px;right:12px;font-weight:700;font-size:12.5px;color:var(--ink-soft);}
+.tuile.active{border:2px solid var(--accent);background:var(--accent-light);padding:11px 13px;}
+table{width:100%;border-collapse:collapse;font-size:13.5px;}
+th{text-align:left;background:#efeee8;padding:7px 8px;font-size:12.5px;}
+td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top;}
+tr.clic{cursor:pointer;} tr.clic:hover td{background:#fafaf6;}
+.badge{display:inline-block;border-radius:8px;padding:1px 7px;font-size:11.5px;font-weight:700;}
+.b-ok{background:var(--accent-light);color:var(--accent);} .b-warn{background:var(--warn-light);color:var(--warn);} .b-off{background:#eee;color:#777;}
+.msg{font-size:13px;margin-top:8px;} .msg.ok{color:var(--accent);} .msg.err{color:var(--danger);}
+.alerte{padding:10px 12px;border-radius:10px;background:var(--warn-light);color:#5c4100;font-size:13.5px;margin-bottom:12px;}
+.alerte.err{background:var(--danger-light);color:var(--danger);}
+#login{max-width:380px;margin:60px auto;}
+.apercu{font-family:Consolas,monospace;background:#f1f0ea;border-radius:8px;padding:2px 8px;font-weight:700;}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#1c1c1a;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:50;}
+.toast.on{opacity:1;}
+</style>
+</head>
+<body>
+<div class="card" id="login" hidden>
+  <h2>📊 Comptabilité – STLS</h2>
+  <p class="hint">Connecte-toi avec ton compte du TMS.</p>
+  <div class="field"><label for="lg-email">E-mail</label><input id="lg-email" type="email" autocomplete="username"></div>
+  <div class="field" style="margin-top:8px;"><label for="lg-pass">Mot de passe</label><input id="lg-pass" type="password" autocomplete="current-password"></div>
+  <div class="row" style="margin-top:12px;"><button class="btn primary" id="lg-btn">Se connecter</button><a href="index.html" class="btn" style="text-decoration:none;color:inherit;">← Retour TMS</a></div>
+  <div class="msg err" id="lg-err"></div>
+</div>
+
+<div class="app" id="app" hidden>
+  <header class="top">
+    <a href="index.html" class="btn" style="text-decoration:none;color:inherit;padding:8px 12px;font-size:13px;" title="Revenir au TMS STLS">← Retour TMS</a>
+    <h1>📊 Comptabilité</h1><small id="ver"></small>
+    <span class="sp"></span>
+    <small id="who"></small>
+    <button class="btn" id="logout">Déconnexion</button>
+  </header>
+  <div id="bandeau"></div>
+  <div class="tuiles" id="tuiles">
+    <button class="tuile" data-vue="depot"><span class="ic">📥</span><span class="tt">Déposer des factures</span><span class="nb" id="nb-verif"></span><span class="st">PDF fournisseurs : lecture, contrôle, archive</span></button>
+    <button class="tuile" data-vue="registre"><span class="ic">🗂️</span><span class="tt">Archive par mois</span><span class="st">Factures fournisseurs validées, ZIP du mois</span></button>
+    <button class="tuile" data-vue="fournisseurs"><span class="ic">🏭</span><span class="tt">Fournisseurs</span><span class="nb" id="nb-four"></span><span class="st">Compte 401, charge et TVA par défaut</span></button>
+    <button class="tuile" data-vue="ecritures"><span class="ic">📒</span><span class="tt">Écritures d'achats</span><span class="st">Journal AC, fichier EBP Compta</span></button>
+    <button class="tuile" data-vue="reglages"><span class="ic">⚙️</span><span class="tt">Comptes de charges</span><span class="st">Plan des charges, TVA déductible</span></button>
+  </div>
+  <div id="vue"></div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script type="module">
+/* ============================================================
+   Comptabilité – STLS – étape C1 : factures fournisseurs.
+   Dépôt de PDF → lecture dans le navigateur (texte du PDF, sinon reconnaissance de caractères) → contrôle → validation
+   (n° d'archive ACaamm###) → archive par mois (fichier dans Storage achats/<id>/, ZIP du mois) → écritures du journal AC
+   et fichier d'import EBP Compta (même format que les ventes). EBP reste la comptabilité officielle.
+   Données : stls_achats/{id} (une facture fournisseur), stls_fournisseurs/{code}, stls_compta/parametres (comptes de charges,
+   TVA déductible), stls_achats_compteur/AC (numérotation), stls_compta_exports (trace des exports, partagée avec les ventes).
+   Accès : managers et administrateurs ; export EBP et réglages : administrateur. Règles Firestore v44, Storage v5.
+   ============================================================ */
+const VERSION = "1.0 (achats)";
+const firebaseConfig = {
+  apiKey: "AIzaSyDEOdOoZyWmKZyDDe6c83TBBiMQUF5z1Qk",
+  authDomain: "gestion-depot-de9a4.firebaseapp.com",
+  projectId: "gestion-depot-de9a4",
+  storageBucket: "gestion-depot-de9a4.firebasestorage.app",
+  messagingSenderId: "521206560933",
+  appId: "1:521206560933:web:22bead871abbd50d19354c"
+};
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, deleteDoc, updateDoc, runTransaction, collection, onSnapshot, query, where } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getStorage, ref as sref, uploadBytes, getBlob, deleteObject } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
+const app = initializeApp(firebaseConfig), auth = getAuth(app), db = getFirestore(app), storage = getStorage(app);
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const num = t => { const v = String(t == null ? "" : t).trim().replace(/[\s\u00a0\u202f€]/g, "").replace(",", "."); return v === "" ? NaN : Number(v); };
+const fr = n => (typeof n === "number" && isFinite(n)) ? String(n).replace(".", ",") : "";
+const eur = n => (typeof n === "number" && isFinite(n)) ? n.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €" : "—";
+const r2 = v => Math.round((+v || 0) * 100) / 100;
+const isoJ = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+const frDate = iso => iso ? String(iso).slice(0, 10).split("-").reverse().join("/") : "";
+const nomMois = m => { const [a, b] = String(m).split("-"); return new Date(+a, +b - 1, 1).toLocaleDateString("fr-FR", { month: "long", year: "numeric" }); };
+const norm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\u00a0|\u202f/g, " ");
+let toastT; const toast = (t, ms) => { const e = $("#toast"); e.textContent = t; e.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove("on"), ms || 3000); };
+const qui = () => (S.compte && (S.compte.name || S.compte.email)) || (S.me && S.me.email) || "";
+function msg(id, t, ok){ const e = $("#" + id); if(e){ e.textContent = t; e.className = "msg " + (ok ? "ok" : "err"); } return false; }
+
+/* ---------- réglages par défaut ---------- */
+const MODES = { prelevement: "Prélèvement", virement: "Virement", cb: "Carte bancaire", cheque: "Chèque", especes: "Espèces", lcr: "LCR" };
+const TAUX = ["20", "10", "5.5", "2.1", "0"];
+const DEF = {
+  journalAchats: "AC", compteFournisseursDivers: "4011",
+  tvaDeductible: { "20": "445661", "10": "445662", "5.5": "445663", "2.1": "445664", "0": "" },
+  comptesCharges: [
+    ["604", "Sous-traitance (pose MMP-83)"], ["607", "Achats de marchandises (MMP-83)"], ["6061", "Fournitures non stockables"], ["60612", "Eau"],
+    ["60614", "Carburant"], ["60616", "Électricité dépôt"], ["60617", "AdBlue"], ["60618", "Électricité bureaux"], ["6063", "Pièces et petit équipement"],
+    ["6064", "Fournitures administratives"], ["6068", "Autres fournitures"], ["6122", "Crédit-bail"], ["61221", "Crédit-bail VW FV-877-EL"], ["61228", "Location longue durée"],
+    ["6132", "Locations immobilières"], ["6135", "Locations mobilières"], ["6135018", "Location GG-448-GN"], ["6135019", "Location GG-693-DF"],
+    ["6155", "Entretien et réparation véhicules"], ["6156", "Maintenance"], ["6168", "Assurances"], ["6226", "Honoraires"], ["6241", "Transports sur achats"],
+    ["6251", "Péages"], ["6256", "Missions, repas"], ["6257", "Réceptions"], ["6261", "Frais postaux"], ["6262", "Télécommunications"], ["6278", "Frais bancaires"], ["6281", "Cotisations"]
+  ].map(([compte, libelle]) => ({ compte, libelle }))
+};
+// fournisseurs habituels (comptes déjà utilisés dans EBP) : liste de départ, modifiable
+const FOURNISSEURS_DEPART = [
+  ["AXA", "401008", "6168", "axa"], ["BOUYGUES TELECOM", "401006", "6262", "bouygues"], ["ORANGE", "401093", "6262", "orange"],
+  ["EDF DEPOT", "401049", "60616", "edf"], ["EDF BUREAUX", "401135", "60618", ""], ["INTERMARCHE / SUPER U / STEMAX", "401001", "60614", "intermarche;super u;stemax"],
+  ["HYPER U", "40104", "6068", "hyper u"], ["ESCOTA / VINCI (CB)", "40103", "6251", "escota;vinci autoroutes"], ["ESCOTA (prélèvement SEPA)", "401076", "6251", ""],
+  ["BP MED CREDIT-BAIL", "401012", "6122", "bp med;banque populaire mediterranee credit-bail"], ["BANQUE POPULAIRE (frais)", "401512", "6278", ""],
+  ["COFICA BAIL", "401113", "6122", "cofica"], ["VW BANK FRANCE", "401085", "61221", "volkswagen bank;vw bank"], ["FREE PRO", "401177", "6262", "free pro;free"],
+  ["ASR MEDITERRANEE / FAST LEASE", "40108", "6135018", "asr mediterranee;fast lease"], ["LA POSTE", "401018", "6261", "la poste"], ["ALLOPNEUS", "401068", "6155", "allopneus"],
+  ["MICROSOFT", "401014", "", "microsoft"], ["CARREFOUR", "401108", "", "carrefour"], ["BESOFT / JAROD", "401173", "", "besoft;jarod"], ["HAYONS VAROIS", "40115", "6155", "hayons varois"],
+  ["BOXER GARAGE", "401065", "6155", "boxer"], ["GAMMVERT / GFR ST MAXIMIN", "401187", "", "gammvert;gfr"], ["OPCO TRANSPORT", "401103", "", "opco"],
+  ["DUCOURNEAU TRANSPORTS", "401025", "", "ducourneau"], ["SMTPC", "401028", "", "smtpc"], ["BALITRAND", "40117", "", "balitrand"], ["AUTODOC", "401137", "6063", "autodoc"],
+  ["PLATEFORME DU BATIMENT", "401034", "", "plateforme du batiment"], ["GUIPROMAN", "401196", "6063", "guiproman"], ["REPV EAUX", "401189", "60612", "repv"]
+];
+const fusion = (d, v) => { const o = JSON.parse(JSON.stringify(d)); if(!v) return o; Object.keys(v).forEach(k => { o[k] = (o[k] && typeof o[k] === "object" && !Array.isArray(o[k]) && v[k] && typeof v[k] === "object" && !Array.isArray(v[k])) ? fusion(o[k], v[k]) : v[k]; }); return o; };
+
+/* ---------- état ---------- */
+const S = { me: null, compte: null, admin: false, params: fusion(DEF, null), paramsVentes: null, achats: [], fournisseurs: [], exports: [], vue: "depot", sel: "", mois: "", fFiltre: "", selFour: null, eDu: "", eAu: "", eNouv: true, traitement: null };
+const fichiersLocaux = {};   // id → { url, type } pour l'aperçu des dépôts de cette session
+let ecoutes = [];
+try{ const v = localStorage.getItem("stls-compta-vue"); if(v) S.vue = v; }catch(e){}
+
+/* ---------- lecture des documents (reprise du module MMP-83) ---------- */
+const PDFJS_URL = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+const PDFJS_WORKER = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+const TESS_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+const JSZIP_URL = "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js";
+function script(url, test){ return new Promise((ok, ko) => { if(test()) return ok(); const s = document.createElement("script"); s.src = url; s.onload = () => ok(); s.onerror = () => ko(new Error("chargement impossible : " + url)); document.head.appendChild(s); }); }
+async function texteDocument(file, progres){
+  if(file.type === "application/pdf"){
+    await script(PDFJS_URL, () => window.pdfjsLib); window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+    const pdf = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise; let texte = "";
+    for(let i = 1; i <= Math.min(pdf.numPages, 3); i++){
+      const tc = await (await pdf.getPage(i)).getTextContent(), lignes = new Map();
+      tc.items.forEach(it => { const y = Math.round(it.transform[5] / 3); const l = lignes.get(y) || []; l.push({ x: it.transform[4], s: it.str }); lignes.set(y, l); });
+      texte += [...lignes.entries()].sort((a, b) => b[0] - a[0]).map(([, l]) => l.sort((a, b) => a.x - b.x).map(x => x.s).join(" ").replace(/\s+/g, " ").trim()).filter(Boolean).join("\n") + "\n";
+    }
+    if(texte.replace(/\s/g, "").length > 40) return { texte, methode: "pdf" };
+    progres && progres("PDF scanné : lecture de l'image…");
+    const page = await pdf.getPage(1), vp = page.getViewport({ scale: 2.4 }), cv = document.createElement("canvas"); cv.width = vp.width; cv.height = vp.height;
+    await page.render({ canvasContext: cv.getContext("2d"), viewport: vp }).promise;
+    return { texte: await ocr(cv, progres), methode: "ocr" };
+  }
+  return { texte: await ocr(file, progres), methode: "ocr" };
+}
+async function ocr(image, progres){
+  await script(TESS_URL, () => window.Tesseract);
+  const w = await window.Tesseract.createWorker("fra", 1, { logger: m => { if(m.status === "recognizing text" && progres) progres("Lecture… " + Math.round(m.progress * 100) + " %"); } });
+  try{ return (await w.recognize(image)).data.text || ""; } finally { w.terminate(); }
+}
+function montant(s){
+  let t = String(s).replace(/[\s\u00a0\u202f€]/g, "").replace(/EUR/i, "");
+  if(t.includes(",") && t.includes(".")) t = t.lastIndexOf(",") > t.lastIndexOf(".") ? t.replace(/\./g, "").replace(",", ".") : t.replace(/,/g, "");
+  else if(t.includes(",")) t = t.replace(",", "."); else if(/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, "");
+  const n = parseFloat(t); return isNaN(n) ? null : r2(n);
+}
+const RE_MONTANT = /-?\d{1,3}(?:[ .\u00a0\u202f]\d{3})*[.,]\d{2}(?!\d)|-?\d+[.,]\d{2}(?!\d)/g;
+const MOIS = { janvier: 1, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, aout: 8, septembre: 9, octobre: 10, novembre: 11, decembre: 12 };
+function datesDe(ligne){
+  const res = [], n = norm(ligne); let m; const re = /(\d{1,2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(\d{4}|\d{2})(?!\d)/g;
+  while((m = re.exec(n))){ let [, j, mo, a] = m; a = a.length === 2 ? "20" + a : a; if(+mo >= 1 && +mo <= 12 && +j >= 1 && +j <= 31) res.push(a + "-" + String(mo).padStart(2, "0") + "-" + String(j).padStart(2, "0")); }
+  const re2 = /(\d{1,2})(?:er)?\s+(janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)\s+(\d{4})/g;
+  while((m = re2.exec(n))) res.push(m[3] + "-" + String(MOIS[m[2]]).padStart(2, "0") + "-" + String(m[1]).padStart(2, "0"));
+  return res.filter(d => d >= "2000-01-01" && d <= "2100-12-31");
+}
+function montantApres(lignes, cles){
+  for(const cle of cles) for(let i = 0; i < lignes.length; i++){
+    const pos = norm(lignes[i]).indexOf(cle); if(pos < 0) continue;
+    const sur = lignes[i].slice(pos).match(RE_MONTANT); if(sur && sur.length) return montant(sur[sur.length - 1]);
+    const suiv = (lignes[i + 1] || "").match(RE_MONTANT); if(suiv && suiv.length) return montant(suiv[0]);
+  }
+  return null;
+}
+function analyser(texte){
+  const lignes = String(texte || "").replace(/\r/g, "").split("\n").map(l => l.replace(/\s+/g, " ").trim()).filter(Boolean), plat = norm(lignes.join("\n"));
+  const r = { lus: {}, alertes: [] };
+  // fournisseur : mots-clés des fiches fournisseurs (le plus long l'emporte), sinon une ligne d'en-tête
+  let best = null, lg = 0;
+  S.fournisseurs.forEach(f => { [f.nom].concat(String(f.motsCles || "").split(";")).map(x => norm(x).trim()).filter(x => x.length >= 3).forEach(k => { if(plat.includes(k) && k.length > lg){ best = f; lg = k.length; } }); });
+  if(best){ r.fournisseurCode = best.code; r.lus.fournisseur = true; }
+  else { const l = lignes.slice(0, 12).find(x => /[a-z]{3}/i.test(x) && !/stls|ma maison plaisir|facture|invoice|date|page|^n[°o]/i.test(norm(x)) && x.length <= 60); if(l){ r.fournisseurNom = l.replace(/[|:;]+$/, "").trim(); r.alertes.push("Fournisseur inconnu : choisis-le ou crée sa fiche."); } }
+  const mn = plat.match(/n[°o]\s*(?:de\s*)?facture\s*[:.#]?\s*([a-z0-9][a-z0-9\-\/_.]{2,})/i) || plat.match(/facture\s*(?:n[°o]|num(?:ero)?|no\.?|#)\s*[:.]?\s*([a-z0-9][a-z0-9\-\/_.]{2,})/i) || plat.match(/(?:facture|invoice)\s*[:.]?\s*([a-z]{0,4}\d[a-z0-9\-\/_.]{2,})/i);
+  if(mn){ const brut = lignes.join("\n"), i = norm(brut).indexOf(mn[1]); r.numero = (i >= 0 ? brut.substr(i, mn[1].length) : mn[1]).toUpperCase(); r.lus.numero = true; }
+  const ECH = ["date d'echeance", "date d echeance", "echeance", "a payer avant", "a regler avant", "payable le", "date limite", "due date", "avant le", "preleve le", "sera preleve"];
+  for(let i = 0; i < lignes.length && !r.echeance; i++){ const n = norm(lignes[i]); if(!ECH.some(m => n.includes(m))) continue; const ds = datesDe(lignes[i]).concat(datesDe(lignes[i + 1] || "")); if(ds.length){ r.echeance = ds[0]; r.lus.echeance = true; } }
+  const DT = ["date de facture", "date facture", "facture du", "date d'emission", "date :", "date:", "le "];
+  for(let i = 0; i < lignes.length && !r.date; i++){ const n = norm(lignes[i]); if(!DT.some(m => n.includes(m)) || ECH.some(m => n.includes(m))) continue; const ds = datesDe(lignes[i]).filter(d => d !== r.echeance); if(ds.length){ r.date = ds[0]; r.lus.date = true; } }
+  if(!r.date){ const ds = lignes.flatMap(datesDe).filter(d => d !== r.echeance); if(ds.length){ r.date = ds[0]; r.lus.date = true; } }
+  if(r.date && r.echeance && r.echeance < r.date){ const x = r.date; r.date = r.echeance; r.echeance = x; }
+  r.ttc = montantApres(lignes, ["net a payer", "total ttc", "montant ttc", "total t.t.c", "total a payer", "montant a payer", "montant total", "total"]);
+  r.ht = montantApres(lignes, ["total ht", "montant ht", "total h.t", "net ht", "base ht", "sous-total ht", "total hors taxe"]);
+  r.tva = montantApres(lignes, ["total tva", "montant tva", "total t.v.a", "tva "]);
+  if(r.ttc == null && r.ht != null && r.tva != null) r.ttc = r2(r.ht + r.tva);
+  if(r.tva == null && r.ht != null && r.ttc != null && r.ttc >= r.ht) r.tva = r2(r.ttc - r.ht);
+  if(r.ht == null && r.ttc != null && r.tva != null) r.ht = r2(r.ttc - r.tva);
+  if(r.ttc == null){ const tous = (lignes.join("\n").match(RE_MONTANT) || []).map(montant).filter(x => x != null); if(tous.length){ r.ttc = Math.max(...tous); r.alertes.push("TTC deviné (le plus grand montant) : à vérifier."); } }
+  ["ttc", "ht", "tva"].forEach(k => { if(r[k] != null) r.lus[k] = true; });
+  if(r.ht != null && r.tva != null && r.ttc != null && Math.abs(r.ht + r.tva - r.ttc) > 0.05) r.alertes.push("HT + TVA ne donne pas le TTC : vérifie les montants.");
+  if(/avoir|credit note|note de credit/.test(plat.slice(0, 400))){ r.avoir = true; r.alertes.push("Le document ressemble à un avoir : vérifie la case « Avoir »."); }
+  // taux de TVA déduit
+  if(r.ht > 0 && r.tva != null){ const t = r.tva / r.ht * 100; r.taux = [20, 10, 5.5, 2.1, 0].reduce((b, x) => Math.abs(x - t) < Math.abs(b - t) ? x : b, 20); if(Math.abs(r.taux - t) > 0.6) r.alertes.push("Plusieurs taux de TVA probables : détaille les lignes."); }
+  return r;
+}
+async function empreinte(file){ const h = await crypto.subtle.digest("SHA-256", await file.arrayBuffer()); return Array.from(new Uint8Array(h), b => b.toString(16).padStart(2, "0")).join(""); }
+
+/* ---------- affichage ---------- */
+const four = code => S.fournisseurs.find(f => f.code === code) || null;
+const libCharge = co => { const x = S.params.comptesCharges.find(c => c.compte === co); return x ? x.compte + " – " + x.libelle : co; };
+const totauxAchat = a => { const t = { ht: 0, tva: 0 }; (a.lignes || []).forEach(l => { t.ht = r2(t.ht + (+l.ht || 0)); t.tva = r2(t.tva + (+l.tva || 0)); }); t.ttc = r2(t.ht + t.tva); return t; };
+function bandeau(){
+  const m = [];
+  if(!S.admin) m.push('<div class="alerte">Tu peux déposer, contrôler et valider les factures. Les réglages et le fichier EBP sont réservés à un administrateur.</div>');
+  if(!S.fournisseurs.length) m.push('<div class="alerte">Aucune fiche fournisseur : ouvre <b>Fournisseurs</b> et charge la liste de départ (tes comptes 401 habituels d\'EBP).</div>');
+  $("#bandeau").innerHTML = m.join("");
+}
+function tuiles(){
+  document.querySelectorAll("#tuiles .tuile").forEach(b => b.classList.toggle("active", b.dataset.vue === S.vue));
+  const n = S.achats.filter(a => a.statut === "a_verifier").length; $("#nb-verif").textContent = n ? n + " à vérifier" : "";
+  $("#nb-four").textContent = S.fournisseurs.length || "";
+}
+function render(){
+  bandeau(); tuiles();
+  const v = { depot: vueDepot, registre: vueRegistre, fournisseurs: vueFournisseurs, ecritures: vueEcritures, reglages: vueReglages }[S.vue] || vueDepot;
+  $("#vue").innerHTML = v();
+  if(!S.admin) document.querySelectorAll("#vue [data-admin]").forEach(e => { e.disabled = true; });
+}
+
+/* ---------- dépôt et contrôle ---------- */
+function vueDepot(){
+  const L = S.achats.filter(a => a.statut === "a_verifier").sort((a, b) => String(a.creeLe).localeCompare(String(b.creeLe)));
+  const sel = S.achats.find(a => a.id === S.sel && a.statut === "a_verifier");
+  return '<div class="card"><h2>📥 Déposer des factures fournisseurs</h2>' +
+    '<p class="hint">Glisse un ou plusieurs PDF (ou clique). Chaque facture est lue automatiquement, rangée dans l\'archive, puis tu contrôles les montants avant de la valider. Les tickets de carburant et de péage restent dans Frais de route.</p>' +
+    '<label id="zoneDepot" style="display:flex;flex-direction:column;align-items:center;gap:6px;padding:28px;border:2px dashed var(--line-strong);border-radius:14px;background:#fafaf6;cursor:pointer;text-align:center;">' +
+    '<span style="font-size:30px;">📄</span><b>Déposer les PDF ici</b><span class="hint" style="margin:0;">ou clique pour les choisir (photos acceptées aussi)</span>' +
+    '<input type="file" id="fichiers" accept="application/pdf,image/jpeg,image/png" multiple hidden></label>' +
+    (S.traitement ? '<p class="msg ok" style="margin-top:10px;">' + esc(S.traitement) + '</p>' : "") + '</div>' +
+    (sel ? ficheAchat(sel) : "") +
+    '<div class="card"><h2>À vérifier (' + L.length + ')</h2><table><thead><tr><th>Déposée le</th><th>Fournisseur lu</th><th>N°</th><th>Date</th><th style="text-align:right;">TTC</th><th></th></tr></thead><tbody>' +
+    L.map(a => { const f = four(a.fournisseurCode); return '<tr class="clic" data-achat="' + esc(a.id) + '"' + (a.id === S.sel ? ' style="background:var(--accent-light);"' : "") + '><td>' + esc(new Date(a.creeLe).toLocaleString("fr-FR")) + '<br><span class="hint" style="margin:0;">' + esc(a.fichier ? a.fichier.nom : "") + '</span></td><td>' + (f ? esc(f.nom) : '<span class="badge b-warn">' + esc(a.fournisseurNom || "inconnu") + '</span>') + '</td><td>' + esc(a.numero || "") + '</td><td>' + esc(frDate(a.date)) + '</td><td style="text-align:right;">' + eur(totauxAchat(a).ttc) + '</td><td>' + ((a.alertes || []).length ? '<span class="badge b-warn">' + a.alertes.length + ' point(s)</span>' : '<span class="badge b-ok">lue</span>') + '</td></tr>'; }).join("") +
+    (L.length ? "" : '<tr><td colspan="6" class="hint">Rien à vérifier.</td></tr>') + '</tbody></table></div>';
+}
+function ficheAchat(a){
+  const f = four(a.fournisseurCode), t = totauxAchat(a), valide = a.statut === "valide", dis = valide && !S.admin ? " disabled" : "";
+  const optsCharges = co => '<option value="">Choisir…</option>' + S.params.comptesCharges.map(c => '<option value="' + esc(c.compte) + '"' + (c.compte === co ? " selected" : "") + '>' + esc(c.compte + " – " + c.libelle) + '</option>').join("");
+  const inp = (cls, i, v, w) => '<input class="' + cls + '" data-i="' + i + '" value="' + esc(v) + '" inputmode="decimal" style="width:' + (w || 100) + 'px;padding:5px;border:1px solid var(--line-strong);border-radius:6px;text-align:right;"' + dis + '>';
+  const apercu = fichiersLocaux[a.id] ? '<iframe src="' + esc(fichiersLocaux[a.id].url) + '" title="Aperçu de la facture" style="width:100%;height:560px;border:1px solid var(--line);border-radius:10px;background:#fff;"></iframe>'
+    : '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;height:200px;border:1px dashed var(--line-strong);border-radius:10px;"><span class="hint" style="margin:0;">' + esc(a.fichier ? a.fichier.nom : "Pas de fichier") + '</span>' + (a.fichier ? '<button class="btn" id="aVoir">👁 Afficher le document</button>' : "") + '</div>';
+  return '<div class="card" id="achatEditeur" style="border:2px solid var(--accent);"><h2>' + (valide ? "Facture " + esc(a.piece) : "Contrôle de la facture") + '</h2>' +
+    ((a.alertes || []).length && !valide ? '<div class="alerte">⚠ ' + a.alertes.map(esc).join("<br>⚠ ") + '</div>' : "") +
+    '<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:16px;">' + '<div>' + apercu + '</div><div>' +
+    '<div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));">' +
+    '<div class="field" style="grid-column:1/-1;"><label for="a-four">Fournisseur' + (a.lus && a.lus.fournisseur ? ' <span class="badge b-ok">lu</span>' : "") + '</label><select id="a-four"' + dis + '><option value="">' + esc(!a.fournisseurCode && a.fournisseurNom ? "Inconnu : " + a.fournisseurNom : "Choisir…") + '</option>' +
+    S.fournisseurs.filter(x => x.actif !== false || x.code === a.fournisseurCode).map(x => '<option value="' + esc(x.code) + '"' + (x.code === a.fournisseurCode ? " selected" : "") + '>' + esc(x.nom + " (" + x.compte + ")") + '</option>').join("") + '</select>' +
+    '<div class="hint" style="margin:3px 0 0;">' + (f ? "Compte " + esc(f.compte) + (f.compteCharge ? " · charge par défaut " + esc(libCharge(f.compteCharge)) : "") : '<button class="btn" id="aNouveauFour" style="padding:3px 8px;font-size:12px;">+ Créer ce fournisseur</button>') + '</div></div>' +
+    '<div class="field"><label for="a-numero">N° de facture' + (a.lus && a.lus.numero ? ' <span class="badge b-ok">lu</span>' : "") + '</label><input id="a-numero" value="' + esc(a.numero || "") + '"' + dis + '></div>' +
+    '<div class="field"><label for="a-date">Date' + (a.lus && a.lus.date ? ' <span class="badge b-ok">lu</span>' : "") + '</label><input id="a-date" type="date" value="' + esc(a.date || "") + '"' + dis + '></div>' +
+    '<div class="field"><label for="a-echeance">Échéance</label><input id="a-echeance" type="date" value="' + esc(a.echeance || "") + '"' + dis + '></div>' +
+    '<div class="field"><label for="a-mode">Paiement</label><select id="a-mode"' + dis + '>' + Object.keys(MODES).map(k => '<option value="' + k + '"' + (k === (a.mode || (f && f.mode) || "virement") ? " selected" : "") + '>' + MODES[k] + '</option>').join("") + '</select></div>' +
+    '<div class="field" style="grid-column:1/-1;"><label style="display:flex;gap:8px;align-items:center;font-weight:400;font-size:14px;color:var(--ink);"><input type="checkbox" id="a-avoir" style="width:18px;height:18px;"' + (a.avoir ? " checked" : "") + dis + '> Avoir fournisseur (montants à déduire)</label></div></div>' +
+    '<h3>Ventilation</h3><div style="overflow-x:auto;"><table><thead><tr><th>Compte de charge</th><th>TVA</th><th style="text-align:right;">HT</th><th style="text-align:right;">TVA</th>' + (valide && !S.admin ? "" : "<th></th>") + '</tr></thead><tbody>' +
+    (a.lignes || []).map((l, i) => '<tr><td><select class="al-compte" data-i="' + i + '" style="width:100%;max-width:190px;padding:5px;border:1px solid var(--line-strong);border-radius:6px;"' + dis + '>' + optsCharges(l.compte) + '</select></td>' +
+      '<td><select class="al-taux" data-i="' + i + '" style="padding:5px;border:1px solid var(--line-strong);border-radius:6px;"' + dis + '>' + TAUX.map(x => '<option value="' + x + '"' + (String(l.taux) === x ? " selected" : "") + '>' + fr(Number(x)) + ' %</option>').join("") + '</select></td>' +
+      '<td style="text-align:right;">' + inp("al-ht", i, (+l.ht || 0).toFixed(2).replace(".", ","), 84) + '</td><td style="text-align:right;">' + inp("al-tva", i, (+l.tva || 0).toFixed(2).replace(".", ","), 70) + '</td>' + (valide && !S.admin ? "" : '<td><button class="btn danger al-suppr" data-i="' + i + '" style="padding:3px 8px;">✕</button></td>') + '</tr>').join("") +
+    '</tbody></table></div>' + (valide && !S.admin ? "" : '<div class="row" style="margin-top:6px;"><button class="btn" id="aLigne">+ Ligne</button><button class="btn" id="aCalcTva" title="TVA = HT × taux, ligne par ligne">Calculer la TVA</button></div>') +
+    '<div style="display:flex;justify-content:flex-end;margin-top:8px;"><table style="width:auto;min-width:260px;"><tbody><tr><td>Total HT</td><td style="text-align:right;" id="a-tht">' + eur(t.ht) + '</td></tr><tr><td>TVA déductible</td><td style="text-align:right;" id="a-ttva">' + eur(t.tva) + '</td></tr><tr><td><b>Total TTC</b></td><td style="text-align:right;"><b id="a-tttc">' + eur(t.ttc) + '</b></td></tr>' +
+    (a.ttcLu != null ? '<tr><td class="hint">TTC lu sur le document</td><td style="text-align:right;" class="hint">' + eur(a.ttcLu) + '</td></tr>' : "") + '</tbody></table></div>' +
+    '<div class="field" style="margin-top:6px;"><label for="a-note">Note</label><input id="a-note" value="' + esc(a.note || "") + '"' + dis + '></div>' +
+    '<div class="row" style="margin-top:12px;">' +
+    (valide ? (S.admin ? '<button class="btn primary" id="aEnregistrer">Enregistrer la correction</button>' : "") : '<button class="btn primary" id="aValider">✅ Valider et archiver</button><button class="btn" id="aEnregistrer">Enregistrer</button><button class="btn danger" id="aSupprimer">Supprimer</button>') +
+    '<button class="btn" id="aFermer">Fermer</button></div><div class="msg" id="msgAchat"></div></div></div></div>';
+}
+function lireFiche(){
+  const a = S.achats.find(x => x.id === S.sel); if(!a || !$("#achatEditeur")) return null;
+  const o = JSON.parse(JSON.stringify(a)), v = id => (($("#" + id) || {}).value || "").trim();
+  o.fournisseurCode = v("a-four"); o.numero = v("a-numero").toUpperCase(); o.date = v("a-date"); o.echeance = v("a-echeance"); o.mode = v("a-mode"); o.avoir = !!($("#a-avoir") || {}).checked; o.note = v("a-note");
+  o.lignes = (o.lignes || []).map((l, i) => ({ compte: ($(".al-compte[data-i='" + i + "']") || {}).value || l.compte || "", taux: ($(".al-taux[data-i='" + i + "']") || {}).value || l.taux || "20",
+    ht: r2(num(($(".al-ht[data-i='" + i + "']") || {}).value)), tva: r2(num(($(".al-tva[data-i='" + i + "']") || {}).value)) }));
+  return o;
+}
+function majTotaux(){ const o = lireFiche(); if(!o) return; const t = totauxAchat(o); $("#a-tht").textContent = eur(t.ht); $("#a-ttva").textContent = eur(t.tva); $("#a-tttc").textContent = eur(t.ttc); }
+function nettoyer(o){ const x = JSON.parse(JSON.stringify(o)); delete x.texte; x.mois = (x.date || isoJ(new Date())).slice(0, 7); const f = four(x.fournisseurCode); x.fournisseurNom = f ? f.nom : (x.fournisseurNom || ""); x.compteFournisseur = f ? f.compte : (S.params.compteFournisseursDivers || "4011"); const t = totauxAchat(x); x.totalHt = t.ht; x.totalTva = t.tva; x.ttc = t.ttc; return x; }
+function controles(o){
+  if(!o.fournisseurCode) return "Choisis le fournisseur (ou crée sa fiche).";
+  if(!o.numero) return "N° de facture obligatoire.";
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(o.date || "")) return "Date de facture invalide.";
+  if(!(o.lignes || []).length) return "Ajoute au moins une ligne de ventilation.";
+  for(const l of o.lignes){ if(!l.compte) return "Chaque ligne a besoin d'un compte de charge."; if(!(l.ht >= 0) || !(l.tva >= 0)) return "Montant HT ou TVA invalide (toujours positif, même pour un avoir)."; if(l.tva > 0 && !S.params.tvaDeductible[String(l.taux)]) return "Pas de compte de TVA déductible pour le taux " + l.taux + " % (Comptes de charges)."; }
+  const dbl = S.achats.find(x => x.id !== o.id && x.fournisseurCode === o.fournisseurCode && norm(x.numero) === norm(o.numero) && x.statut === "valide");
+  if(dbl) return "Cette facture existe déjà dans l'archive (" + dbl.piece + ").";
+  return "";
+}
+async function enregistrerAchat(valider){
+  const o = lireFiche(); if(!o) return;
+  if(valider){ const e = controles(o); if(e) return msg("msgAchat", e); const t = totauxAchat(o); if(o.ttcLu != null && Math.abs(t.ttc - o.ttcLu) > 0.05 && !confirm("Le total (" + eur(t.ttc) + ") diffère du TTC lu sur le document (" + eur(o.ttcLu) + "). Valider quand même ?")) return; }
+  const x = nettoyer(o); x.majLe = new Date().toISOString(); x.majPar = qui();
+  try{
+    if(valider){
+      let piece = "";
+      await runTransaction(db, async tx => {
+        const cRef = doc(db, "stls_achats_compteur", "AC"), aRef = doc(db, "stls_achats", x.id), cs = await tx.get(cRef), as = await tx.get(aRef);
+        if(!as.exists() || as.data().statut !== "a_verifier") throw new Error("déjà validée ou supprimée");
+        const yymm = x.date.slice(2, 4) + x.date.slice(5, 7), c = cs.exists() ? cs.data() : {}, n = (c[yymm] || 0) + 1;
+        piece = "AC" + yymm + String(n).padStart(3, "0");
+        tx.set(cRef, { [yymm]: n }, { merge: true });
+        tx.set(aRef, Object.assign({}, x, { statut: "valide", piece, valideLe: new Date().toISOString(), validePar: qui() }));
+      });
+      toast("Facture archivée : " + piece + " (" + nomMois(x.mois) + ")"); S.sel = (S.achats.find(a => a.statut === "a_verifier" && a.id !== x.id) || {}).id || "";
+    } else { await setDoc(doc(db, "stls_achats", x.id), x); msg("msgAchat", "✓ Enregistré.", true); }
+    render();
+  }catch(e){ console.error(e); msg("msgAchat", "Enregistrement refusé (" + (e.code || e.message || "erreur") + ")" + (e.code === "permission-denied" ? " : publie les règles Firestore v44." : "")); }
+}
+async function supprimerAchat(){
+  const a = S.achats.find(x => x.id === S.sel); if(!a || a.statut !== "a_verifier" || !confirm("Supprimer ce dépôt (doublon, mauvais fichier) ?")) return;
+  try{ await deleteDoc(doc(db, "stls_achats", a.id)); if(a.fichier && S.admin){ try{ await deleteObject(sref(storage, a.fichier.path)); }catch(e){} } S.sel = ""; render(); toast("Dépôt supprimé"); }
+  catch(e){ msg("msgAchat", "Suppression refusée (" + (e.code || "erreur") + ")"); }
+}
+async function deposer(files){
+  const liste = [...files].filter(f => /pdf|jpeg|png/.test(f.type)); if(!liste.length) return toast("Seuls les PDF et les photos JPEG/PNG sont acceptés.");
+  let n = 0, dbl = 0;
+  for(const [k, file] of liste.entries()){
+    const etape = t => { S.traitement = "Facture " + (k + 1) + "/" + liste.length + " – " + file.name + " : " + t; if(S.vue === "depot") render(); };
+    try{
+      if(file.size > 20 * 1024 * 1024){ toast(file.name + " : plus de 20 Mo, ignoré.", 5000); continue; }
+      etape("empreinte…"); const h = await empreinte(file);
+      const deja = S.achats.find(a => a.fichier && a.fichier.sha256 === h); if(deja){ dbl++; toast(file.name + " : déjà déposé (" + (deja.piece || "à vérifier") + ").", 5000); continue; }
+      etape("lecture…"); let lu = { texte: "", methode: "" }; try{ lu = await texteDocument(file, t => etape(t)); }catch(e){ console.error(e); }
+      const r = analyser(lu.texte), f = four(r.fournisseurCode), taux = String(r.taux != null ? r.taux : (f && f.tva) || "20");
+      const id = "ACH-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), ext = file.type === "application/pdf" ? "pdf" : file.type === "image/png" ? "png" : "jpg";
+      const path = "achats/" + id + "/facture." + ext;
+      etape("archivage…"); await uploadBytes(sref(storage, path), file, { contentType: file.type });
+      const ht = r.ht != null ? r.ht : (r.ttc != null ? r2(r.ttc / (1 + Number(taux) / 100)) : 0), tva = r.tva != null ? r.tva : r2((r.ttc || 0) - ht);
+      const a = { id, statut: "a_verifier", fournisseurCode: r.fournisseurCode || "", fournisseurNom: r.fournisseurNom || "", numero: r.numero || "", date: r.date || "", echeance: r.echeance || "", mode: (f && f.mode) || "virement", avoir: !!r.avoir,
+        lignes: [{ compte: (f && f.compteCharge) || "", taux, ht, tva }], ttcLu: r.ttc != null ? r.ttc : null, lus: r.lus, alertes: r.alertes, methode: lu.methode || "",
+        texteLu: String(lu.texte || "").slice(0, 4000), fichier: { path, nom: file.name, type: file.type, taille: file.size, sha256: h }, creeLe: new Date().toISOString(), creePar: qui() };
+      await setDoc(doc(db, "stls_achats", id), nettoyer(a)); fichiersLocaux[id] = { url: URL.createObjectURL(file), type: file.type }; n++; if(!S.sel) S.sel = id;
+    }catch(e){ console.error(e); toast(file.name + " : dépôt impossible (" + (e.code || e.message || "erreur") + ")" + (e.code && /unauthorized|permission/.test(e.code) ? " – publie les règles Storage v5 et Firestore v44." : ""), 7000); }
+  }
+  S.traitement = n + " facture(s) déposée(s)" + (dbl ? ", " + dbl + " doublon(s) ignoré(s)" : "") + ". Contrôle-les ci-dessous."; render();
+}
+async function voirDocument(a){
+  try{ const b = await getBlob(sref(storage, a.fichier.path)); fichiersLocaux[a.id] = { url: URL.createObjectURL(b), type: a.fichier.type }; render(); }
+  catch(e){ console.error(e); toast("Document illisible (" + (e.code || "erreur") + ")"); }
+}
+
+/* ---------- archive par mois ---------- */
+function vueRegistre(){
+  const V = S.achats.filter(a => a.statut === "valide"), mois = [...new Set(V.map(a => a.mois))].sort().reverse();
+  if(!S.mois || !mois.includes(S.mois)) S.mois = mois[0] || "";
+  const L = V.filter(a => a.mois === S.mois).sort((a, b) => String(a.piece).localeCompare(String(b.piece))), deja = piecesExportees();
+  const sg = a => a.avoir ? -1 : 1, tot = k => r2(L.reduce((s, a) => s + sg(a) * (+a[k] || 0), 0));
+  const sel = S.achats.find(a => a.id === S.sel && a.statut === "valide");
+  return (sel ? ficheAchat(sel) : "") + '<div class="card"><h2>🗂️ Archive des factures fournisseurs</h2>' +
+    '<div class="row" style="margin-bottom:10px;">' + mois.map(m => '<button class="btn' + (m === S.mois ? " primary" : "") + '" data-mois="' + m + '">' + esc(nomMois(m)) + ' (' + V.filter(a => a.mois === m).length + ')</button>').join("") + (mois.length ? "" : '<span class="hint" style="margin:0;">Aucune facture validée.</span>') + '</div>' +
+    (S.mois ? '<div class="row" style="margin-bottom:10px;"><button class="btn" id="rZip">⬇ Archive du mois (ZIP des PDF + récapitulatif)</button><span class="hint" style="margin:0;">HT ' + eur(tot("totalHt")) + ' · TVA ' + eur(tot("totalTva")) + ' · TTC ' + eur(tot("ttc")) + '</span></div>' +
+    '<table><thead><tr><th>N° archive</th><th>Date</th><th>Fournisseur</th><th>N° facture</th><th>Charges</th><th style="text-align:right;">TTC</th><th></th></tr></thead><tbody>' +
+    L.map(a => '<tr class="clic" data-achat="' + esc(a.id) + '"><td><b>' + esc(a.piece) + '</b></td><td>' + esc(frDate(a.date)) + '</td><td>' + esc(a.fournisseurNom) + '</td><td>' + esc(a.numero) + (a.avoir ? ' <span class="badge b-warn">avoir</span>' : "") + '</td><td>' + esc([...new Set((a.lignes || []).map(l => l.compte))].join(", ")) + '</td>' +
+      '<td style="text-align:right;">' + eur(sg(a) * a.ttc) + '</td><td>' + (deja.has("AC:" + a.id) ? '<span class="badge b-ok">exportée</span>' : '<span class="badge b-off">à exporter</span>') + '</td></tr>').join("") + '</tbody></table>' : "") + '</div>';
+}
+async function zipMois(){
+  const L = S.achats.filter(a => a.statut === "valide" && a.mois === S.mois).sort((a, b) => String(a.piece).localeCompare(String(b.piece))); if(!L.length) return;
+  try{ await script(JSZIP_URL, () => window.JSZip); }catch(e){ return toast("Module ZIP indisponible (connexion ?)"); }
+  const z = new window.JSZip(), propre = s => String(s || "").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60);
+  const lignes = ["N archive;Date;Fournisseur;Compte;N facture;HT;TVA;TTC;Avoir;Fichier"]; let ok = 0;
+  for(const [i, a] of L.entries()){
+    toast("Archive : " + (i + 1) + "/" + L.length, 1500);
+    const nom = a.piece + " - " + propre(a.fournisseurNom) + " - " + propre(a.numero) + "." + (a.fichier.path.split(".").pop());
+    try{ z.file(nom, await getBlob(sref(storage, a.fichier.path))); ok++; }catch(e){ console.error(e); }
+    lignes.push([a.piece, frDate(a.date), a.fournisseurNom, a.compteFournisseur, a.numero, fr(a.totalHt), fr(a.totalTva), fr(a.ttc), a.avoir ? "oui" : "", nom].map(v => /[;"]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : v).join(";"));
+  }
+  z.file("recapitulatif-" + S.mois + ".csv", "\ufeff" + lignes.join("\r\n"));
+  const blob = await z.generateAsync({ type: "blob" }), a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "Achats STLS " + S.mois + ".zip"; document.body.appendChild(a); a.click(); a.remove();
+  toast(ok + " PDF sur " + L.length + " dans l'archive", 4000);
+}
+
+/* ---------- fournisseurs ---------- */
+function vueFournisseurs(){
+  const q = norm(S.fFiltre), L = S.fournisseurs.filter(f => !q || norm(f.nom + " " + f.compte + " " + (f.motsCles || "")).includes(q)).sort((a, b) => a.nom.localeCompare(b.nom, "fr"));
+  const f = S.selFour, opts = co => '<option value="">(à choisir à chaque facture)</option>' + S.params.comptesCharges.map(c => '<option value="' + esc(c.compte) + '"' + (c.compte === co ? " selected" : "") + '>' + esc(c.compte + " – " + c.libelle) + '</option>').join("");
+  return (f ? '<div class="card" style="border:2px solid var(--accent);"><h2>' + (f.code ? esc(f.nom) : "Nouveau fournisseur") + '</h2><div class="grid">' +
+    '<div class="field"><label for="f-nom">Nom</label><input id="f-nom" value="' + esc(f.nom || "") + '"></div>' +
+    '<div class="field"><label for="f-compte">Compte fournisseur</label><input id="f-compte" value="' + esc(f.compte || "401") + '" placeholder="401xxx"><div class="hint" style="margin:3px 0 0;">Le même que dans EBP.</div></div>' +
+    '<div class="field"><label for="f-charge">Compte de charge par défaut</label><select id="f-charge">' + opts(f.compteCharge) + '</select></div>' +
+    '<div class="field"><label for="f-tva">TVA habituelle</label><select id="f-tva">' + TAUX.map(x => '<option value="' + x + '"' + (String(f.tva || "20") === x ? " selected" : "") + '>' + fr(Number(x)) + ' %</option>').join("") + '</select></div>' +
+    '<div class="field"><label for="f-mode">Paiement habituel</label><select id="f-mode">' + Object.keys(MODES).map(k => '<option value="' + k + '"' + (k === (f.mode || "virement") ? " selected" : "") + '>' + MODES[k] + '</option>').join("") + '</select></div>' +
+    '<div class="field" style="grid-column:1/-1;"><label for="f-mots">Mots pour le reconnaître sur ses factures</label><input id="f-mots" value="' + esc(f.motsCles || "") + '" placeholder="edf;electricite de france"><div class="hint" style="margin:3px 0 0;">Séparés par « ; ». Le nom sert aussi.</div></div>' +
+    '</div><div class="row" style="margin-top:12px;"><button class="btn primary" id="fEnregistrer">Enregistrer</button><button class="btn" id="fFermer">Fermer</button></div><div class="msg" id="msgFour"></div></div>' : "") +
+    '<div class="card"><h2>🏭 Fournisseurs</h2><div class="row" style="margin-bottom:10px;"><button class="btn primary" id="fNouveau">+ Nouveau fournisseur</button>' +
+    (S.fournisseurs.length ? "" : '<button class="btn" id="fDepart">Charger la liste de départ (' + FOURNISSEURS_DEPART.length + ' fournisseurs habituels)</button>') +
+    '<input id="fFiltre" placeholder="Rechercher…" value="' + esc(S.fFiltre) + '" style="flex:1;min-width:160px;padding:9px;border:1px solid var(--line-strong);border-radius:9px;"></div>' +
+    '<table><thead><tr><th>Fournisseur</th><th>Compte</th><th>Charge par défaut</th><th>TVA</th><th>Reconnu par</th></tr></thead><tbody>' +
+    L.map(x => '<tr class="clic" data-four="' + esc(x.code) + '"><td><b>' + esc(x.nom) + '</b></td><td>' + esc(x.compte) + '</td><td>' + (x.compteCharge ? esc(libCharge(x.compteCharge)) : '<span class="hint">à choisir</span>') + '</td><td>' + fr(Number(x.tva || 20)) + ' %</td><td class="hint">' + esc(x.motsCles || "") + '</td></tr>').join("") +
+    (L.length ? "" : '<tr><td colspan="5" class="hint">Aucun fournisseur.</td></tr>') + '</tbody></table></div>';
+}
+const codeDe = nom => norm(nom).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || ("f-" + Date.now().toString(36));
+async function enregistrerFournisseur(){
+  const v = id => (($("#" + id) || {}).value || "").trim(), f = S.selFour;
+  const d = { nom: v("f-nom").toUpperCase(), compte: v("f-compte").toUpperCase(), compteCharge: v("f-charge"), tva: v("f-tva"), mode: v("f-mode"), motsCles: v("f-mots").toLowerCase(), actif: true, majLe: new Date().toISOString(), majPar: qui() };
+  if(!d.nom) return msg("msgFour", "Nom obligatoire.");
+  if(!/^40[1-9][A-Z0-9]{0,12}$/.test(d.compte)) return msg("msgFour", "Compte fournisseur invalide (401…).");
+  d.code = f.code || codeDe(d.nom);
+  if(!f.code && S.fournisseurs.some(x => x.code === d.code)) return msg("msgFour", "Ce fournisseur existe déjà.");
+  try{ await setDoc(doc(db, "stls_fournisseurs", d.code), d); const retour = f.pourAchat; S.selFour = null; if(retour){ const a = S.achats.find(x => x.id === retour); if(a){ await updateDoc(doc(db, "stls_achats", a.id), { fournisseurCode: d.code, fournisseurNom: d.nom }); } S.vue = "depot"; S.sel = retour; } render(); toast("Fournisseur enregistré"); }
+  catch(e){ console.error(e); msg("msgFour", "Enregistrement refusé (" + (e.code || "erreur") + ")" + (e.code === "permission-denied" ? " : publie les règles Firestore v44." : "")); }
+}
+async function chargerDepart(){
+  if(!confirm("Créer les " + FOURNISSEURS_DEPART.length + " fournisseurs habituels avec leurs comptes 401 d'EBP ?")) return;
+  try{ for(const [nom, compte, charge, mots] of FOURNISSEURS_DEPART){ const code = codeDe(nom); await setDoc(doc(db, "stls_fournisseurs", code), { code, nom, compte, compteCharge: charge, tva: "20", mode: "prelevement", motsCles: mots, actif: true, majLe: new Date().toISOString(), majPar: qui() }); } toast("Liste de départ chargée"); }
+  catch(e){ console.error(e); toast("Création refusée (" + (e.code || "erreur") + ")", 6000); }
+}
+
+/* ---------- réglages : comptes de charges, TVA déductible ---------- */
+function vueReglages(){
+  const p = S.params;
+  return '<div class="card"><h2>⚙️ Comptes de charges et TVA déductible</h2><p class="hint">Les mêmes comptes que dans EBP Compta. Ajoute une ligne vide pour créer un compte.</p><div class="grid">' +
+    '<div class="field"><label for="p-journal">Journal des achats</label><input id="p-journal" value="' + esc(p.journalAchats) + '" data-admin></div>' +
+    '<div class="field"><label for="p-divers">Compte fournisseurs divers</label><input id="p-divers" value="' + esc(p.compteFournisseursDivers) + '" data-admin></div>' +
+    TAUX.filter(t => t !== "0").map(t => '<div class="field"><label for="p-tva-' + t.replace(".", "_") + '">TVA déductible ' + fr(Number(t)) + ' %</label><input id="p-tva-' + t.replace(".", "_") + '" value="' + esc(p.tvaDeductible[t] || "") + '" data-admin></div>').join("") +
+    '</div><h3>Comptes de charges</h3><table><thead><tr><th style="width:140px;">Compte</th><th>Libellé</th></tr></thead><tbody>' +
+    p.comptesCharges.concat([{ compte: "", libelle: "" }]).map(c => '<tr><td><input class="pc-compte" value="' + esc(c.compte) + '" style="width:120px;padding:6px;border:1px solid var(--line-strong);border-radius:7px;" data-admin></td><td><input class="pc-libelle" value="' + esc(c.libelle) + '" style="width:100%;padding:6px;border:1px solid var(--line-strong);border-radius:7px;" data-admin></td></tr>').join("") +
+    '</tbody></table><div class="row" style="margin-top:12px;"><button class="btn primary" id="pEnregistrer" data-admin>Enregistrer</button></div><div class="msg" id="msgParams"></div></div>';
+}
+async function enregistrerReglages(){
+  const v = id => (($("#" + id) || {}).value || "").trim(), p = { journalAchats: v("p-journal").toUpperCase() || "AC", compteFournisseursDivers: v("p-divers") || "4011", tvaDeductible: { "0": "" }, comptesCharges: [] };
+  for(const t of TAUX.filter(t => t !== "0")){ const x = v("p-tva-" + t.replace(".", "_")); if(x && !/^445\d{1,7}$/.test(x)) return msg("msgParams", "Compte de TVA " + t + " % invalide (445…)."); p.tvaDeductible[t] = x; }
+  const cs = [...document.querySelectorAll(".pc-compte")], ls = [...document.querySelectorAll(".pc-libelle")], vus = {};
+  for(let i = 0; i < cs.length; i++){ const co = cs[i].value.trim(), li = ls[i].value.trim(); if(!co && !li) continue; if(!/^(6\d{1,8}|2\d{2,8})$/.test(co)) return msg("msgParams", "Compte « " + co + " » invalide (classe 6, ou 2 pour une immobilisation)."); if(vus[co]) return msg("msgParams", "Compte " + co + " en double."); vus[co] = 1; p.comptesCharges.push({ compte: co, libelle: li || co }); }
+  p.majLe = new Date().toISOString(); p.majPar = qui();
+  try{ await setDoc(doc(db, "stls_compta", "parametres"), p); S.params = fusion(DEF, p); render(); msg("msgParams", "✓ Enregistré.", true); }
+  catch(e){ console.error(e); msg("msgParams", "Enregistrement refusé (" + (e.code || "erreur") + ")"); }
+}
+
+/* ---------- écritures du journal des achats et fichier EBP ---------- */
+const sansAccent = v => String(v == null ? "" : v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[’‘]/g, "'").replace(/[–—]/g, "-");
+const csvE = v => { const s = sansAccent(v); return /[;"\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+const piecesExportees = () => { const s = new Set(); S.exports.forEach(x => (x.pieces || []).forEach(p => s.add(p))); return s; };
+function ecrituresAchats(du, au, nouvelles){
+  const p = S.params, deja = piecesExportees(), L = [], pieces = [], erreurs = [];
+  S.achats.filter(a => a.statut === "valide" && a.date >= du && a.date <= au && !(nouvelles && deja.has("AC:" + a.id))).sort((a, b) => String(a.piece).localeCompare(String(b.piece))).forEach(a => {
+    const s = a.avoir ? -1 : 1, lib = ((a.avoir ? "Avoir " : "") + a.fournisseurNom + " " + a.numero).slice(0, 60), base = { journal: p.journalAchats, date: a.date, piece: a.piece, numero: String(a.numero).slice(0, 20), libelle: lib };
+    const D = (compte, intitule, m) => { if(Math.abs(m) < 0.005) return; L.push(Object.assign({}, base, { compte, intitule, debit: m > 0 ? r2(m) : 0, credit: m < 0 ? r2(-m) : 0 })); };
+    const n0 = L.length;
+    D(a.compteFournisseur, a.fournisseurNom, -s * a.ttc);   // fournisseur en premier (ordre EBP habituel)
+    const tva = {}, ch = {}; (a.lignes || []).forEach(l => { if(l.tva){ const co = p.tvaDeductible[String(l.taux)]; if(!co) erreurs.push(a.piece + " : pas de compte de TVA pour " + l.taux + " %."); else tva[co] = r2((tva[co] || 0) + l.tva); } ch[l.compte] = r2((ch[l.compte] || 0) + l.ht); });
+    Object.keys(tva).forEach(co => D(co, "TVA deductible", s * tva[co]));
+    Object.keys(ch).forEach(co => D(co, libCharge(co).replace(/^\d+ – /, ""), s * ch[co]));
+    const e = L.slice(n0), dd = r2(e.reduce((x, l) => x + l.debit, 0)), cc = r2(e.reduce((x, l) => x + l.credit, 0));
+    if(Math.abs(dd - cc) > 0.004) erreurs.push(a.piece + " : écriture déséquilibrée.");
+    pieces.push({ cle: "AC:" + a.id, montant: s * a.ttc });
+  });
+  return { lignes: L, pieces, erreurs, aVerifier: S.achats.filter(a => a.statut === "a_verifier").length };
+}
+function vueEcritures(){
+  if(!S.eDu){ const d = new Date(); S.eDu = isoJ(new Date(d.getFullYear(), d.getMonth() - 1, 1)); S.eAu = isoJ(new Date(d.getFullYear(), d.getMonth(), 0)); }
+  const E = ecrituresAchats(S.eDu, S.eAu, S.eNouv), ch = {};
+  E.lignes.filter(l => /^[62]/.test(l.compte)).forEach(l => { ch[l.compte] = r2((ch[l.compte] || 0) + l.debit - l.credit); });
+  const tva = r2(E.lignes.filter(l => /^445/.test(l.compte)).reduce((s, l) => s + l.debit - l.credit, 0)), totCh = r2(Object.values(ch).reduce((s, v) => s + v, 0));
+  return '<div class="card"><h2>📒 Écritures d\'achats (journal ' + esc(S.params.journalAchats) + ')</h2>' +
+    '<p class="hint">Une écriture par facture validée : fournisseur au crédit (TTC), TVA déductible et charges au débit ; avoirs inversés. Même format de fichier que les ventes et les frais de route.</p>' +
+    '<div class="row"><div class="field"><label for="e-du">Du</label><input id="e-du" type="date" value="' + esc(S.eDu) + '"></div><div class="field"><label for="e-au">Au</label><input id="e-au" type="date" value="' + esc(S.eAu) + '"></div>' +
+    '<label style="display:flex;gap:6px;align-items:center;margin-top:20px;font-size:14px;"><input type="checkbox" id="e-nouv" style="width:18px;height:18px;"' + (S.eNouv ? " checked" : "") + '> Seulement ce qui n\'a pas encore été exporté</label></div>' +
+    (E.aVerifier ? '<div class="alerte">' + E.aVerifier + ' facture(s) encore à vérifier : elles n\'apparaissent pas.</div>' : "") +
+    (E.erreurs.length ? '<div class="alerte err">⛔ ' + E.erreurs.map(esc).join("<br>⛔ ") + '</div>' : "") +
+    '<div class="row" style="margin:10px 0;"><button class="btn primary" id="eEbp"' + (E.lignes.length && !E.erreurs.length && S.admin ? "" : " disabled") + '>⬇ Fichier EBP Compta (CSV)</button><span class="hint" style="margin:0;">' + E.pieces.length + ' facture(s) · charges ' + eur(totCh) + ' HT · TVA déductible ' + eur(tva) + '</span></div>' +
+    (Object.keys(ch).length ? '<h3>Charges par compte</h3><table><tbody>' + Object.keys(ch).sort().map(k => '<tr><td>' + esc(libCharge(k)) + '</td><td style="text-align:right;">' + eur(ch[k]) + '</td></tr>').join("") + '</tbody></table>' : "") +
+    '<h3>Écritures</h3><div style="max-height:420px;overflow:auto;"><table><thead><tr><th>Date</th><th>Pièce</th><th>Compte</th><th>Libellé</th><th style="text-align:right;">Débit</th><th style="text-align:right;">Crédit</th></tr></thead><tbody>' +
+    E.lignes.slice(0, 600).map(l => '<tr><td>' + esc(frDate(l.date)) + '</td><td>' + esc(l.piece) + '</td><td>' + esc(l.compte) + '<br><span class="hint" style="margin:0;">' + esc(l.intitule) + '</span></td><td>' + esc(l.libelle) + '</td><td style="text-align:right;">' + (l.debit ? eur(l.debit) : "") + '</td><td style="text-align:right;">' + (l.credit ? eur(l.credit) : "") + '</td></tr>').join("") +
+    (E.lignes.length ? "" : '<tr><td colspan="6" class="hint">Rien sur cette période.</td></tr>') + '</tbody></table></div><div class="msg" id="msgEcr"></div></div>';
+}
+async function exporterEbp(){
+  const E = ecrituresAchats(S.eDu, S.eAu, S.eNouv); if(E.erreurs.length || !E.lignes.length) return;
+  const deja = piecesExportees(), dbl = E.pieces.filter(p => deja.has(p.cle)).length;
+  if(!confirm("Générer le fichier EBP des achats : " + E.pieces.length + " facture(s), " + E.lignes.length + " ligne(s) ?" + (dbl ? "\n\n⚠ " + dbl + " facture(s) déjà exportée(s) : en double dans EBP si tu les importes à nouveau." : "") + "\n\nElles seront marquées « exportées ».")) return;
+  const lignes = ["Code journal;Date;Numero de compte;Intitule du compte;piece;date de piece;numero de piece;debit;credit;libelle"], m = n => n ? r2(n).toFixed(2).replace(".", ",") : "";
+  E.lignes.forEach(l => { const d = String(l.date).replace(/-/g, ""); lignes.push([l.journal, d, l.compte, l.intitule, l.piece, d, l.numero, m(l.debit), m(l.credit), l.libelle].map(csvE).join(";")); });
+  const id = "EX-AC-" + Date.now().toString(36);
+  try{ await setDoc(doc(db, "stls_compta_exports", id), { id, du: S.eDu, au: S.eAu, agence: "achats", journaux: [S.params.journalAchats], pieces: E.pieces.map(p => p.cle), nbLignes: E.lignes.length, achatsTTC: r2(E.pieces.reduce((s, p) => s + p.montant, 0)), le: new Date().toISOString(), par: qui() }); }
+  catch(e){ console.error(e); return msg("msgEcr", "Export refusé, rien n'a été marqué (" + (e.code || "erreur") + ")"); }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + lignes.join("\r\n")], { type: "text/csv;charset=utf-8" })); a.download = "import_ebp_achats_" + S.eDu + "_" + S.eAu + ".csv"; document.body.appendChild(a); a.click(); a.remove();
+  toast("Fichier EBP généré : " + E.pieces.length + " facture(s) marquée(s) exportée(s)", 4000);
+}
+
+/* ---------- événements ---------- */
+$("#tuiles").addEventListener("click", ev => { const b = ev.target.closest(".tuile"); if(!b) return; S.vue = b.dataset.vue; S.sel = ""; try{ localStorage.setItem("stls-compta-vue", S.vue); }catch(e){} render(); });
+$("#vue").addEventListener("click", async ev => {
+  const t = ev.target, id = t.id;
+  if(id === "aFermer"){ S.sel = ""; return render(); }
+  if(id === "aValider") return enregistrerAchat(true);
+  if(id === "aEnregistrer") return enregistrerAchat(false);
+  if(id === "aSupprimer") return supprimerAchat();
+  if(id === "aVoir"){ const a = S.achats.find(x => x.id === S.sel); if(a) return voirDocument(a); }
+  if(id === "aLigne" || id === "aCalcTva" || t.classList.contains("al-suppr")){
+    const o = lireFiche(); if(!o) return;
+    if(id === "aLigne"){ const f = four(o.fournisseurCode); o.lignes.push({ compte: (f && f.compteCharge) || "", taux: (f && f.tva) || "20", ht: 0, tva: 0 }); }
+    if(id === "aCalcTva") o.lignes.forEach(l => { l.tva = r2(l.ht * Number(l.taux) / 100); });
+    if(t.classList.contains("al-suppr")) o.lignes.splice(+t.dataset.i, 1);
+    const i = S.achats.findIndex(x => x.id === o.id); S.achats[i] = Object.assign({}, S.achats[i], o); return render();
+  }
+  if(id === "aNouveauFour"){ const a = S.achats.find(x => x.id === S.sel); S.selFour = { nom: (a && a.fournisseurNom) || "", compte: "401", pourAchat: a && a.id }; S.vue = "fournisseurs"; return render(); }
+  if(id === "rZip") return zipMois();
+  if(t.dataset.mois){ S.mois = t.dataset.mois; S.sel = ""; return render(); }
+  if(id === "fNouveau"){ S.selFour = { compte: "401" }; return render(); }
+  if(id === "fFermer"){ S.selFour = null; return render(); }
+  if(id === "fEnregistrer") return enregistrerFournisseur();
+  if(id === "fDepart") return chargerDepart();
+  if(id === "pEnregistrer") return enregistrerReglages();
+  if(id === "eEbp") return exporterEbp();
+  const tr = t.closest("tr.clic"); if(!tr) return;
+  if(tr.dataset.achat){ S.sel = tr.dataset.achat; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  if(tr.dataset.four){ S.selFour = JSON.parse(JSON.stringify(S.fournisseurs.find(x => x.code === tr.dataset.four))); render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+});
+$("#vue").addEventListener("input", ev => {
+  const t = ev.target;
+  if(t.closest && t.closest("#achatEditeur") && /al-ht|al-tva/.test(t.className)) return majTotaux();
+  if(t.id === "fFiltre"){ S.fFiltre = t.value; const pos = t.selectionStart; render(); const f = $("#fFiltre"); f.focus(); f.setSelectionRange(pos, pos); }
+});
+$("#vue").addEventListener("change", ev => {
+  const t = ev.target;
+  if(t.id === "fichiers"){ deposer(t.files); t.value = ""; return; }
+  if(t.id === "a-four"){ const o = lireFiche(); const f = four(t.value); if(o && f){ o.lignes.forEach(l => { if(!l.compte) l.compte = f.compteCharge || ""; }); o.mode = f.mode || o.mode; } if(o){ const i = S.achats.findIndex(x => x.id === o.id); S.achats[i] = Object.assign({}, S.achats[i], o); render(); } return; }
+  if(t.classList && t.classList.contains("al-taux")) return majTotaux();
+  if(t.id === "e-du" || t.id === "e-au"){ if(/^\d{4}-\d{2}-\d{2}$/.test(t.value)){ S[t.id === "e-du" ? "eDu" : "eAu"] = t.value; render(); } return; }
+  if(t.id === "e-nouv"){ S.eNouv = t.checked; return render(); }
+});
+["dragover", "dragenter"].forEach(n => document.addEventListener(n, ev => { if(S.vue === "depot" && ev.dataTransfer && [...ev.dataTransfer.types].includes("Files")){ ev.preventDefault(); const z = $("#zoneDepot"); if(z) z.style.background = "var(--accent-light)"; } }));
+document.addEventListener("dragleave", () => { const z = $("#zoneDepot"); if(z) z.style.background = "#fafaf6"; });
+document.addEventListener("drop", ev => { if(S.vue !== "depot" || !ev.dataTransfer || !ev.dataTransfer.files.length) return; ev.preventDefault(); deposer(ev.dataTransfer.files); });
+
+/* ---------- connexion et données ---------- */
+function rafraichir(){ const a = document.activeElement; if(!(a && a.closest && a.closest("#vue") && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) render(); else tuiles(); }
+async function demarrer(user){
+  let g; try{ const s = await getDoc(doc(db, "stls_depot", "global")); g = s.exists() ? s.data() : {}; }catch(e){ $("#vue").innerHTML = '<div class="alerte err">Base inaccessible (' + esc(e.code || "erreur") + ').</div>'; return; }
+  const acc = ((g.globalSecurity || {}).accounts || {})[user.uid];
+  if(!acc){ $("#vue").innerHTML = '<div class="alerte err">Ce compte n\'est pas un compte du TMS.</div>'; return; }
+  S.compte = acc; S.admin = !!acc.isAdmin;
+  if(!S.admin && acc.role !== "manager"){ $("#tuiles").hidden = true; $("#vue").innerHTML = '<div class="alerte err">La comptabilité est réservée aux administrateurs et aux managers.</div>'; return; }
+  const erreur = nom => e => { console.error(e); if(e.code === "permission-denied") toast(nom + " : accès refusé, publie les règles Firestore v44.", 7000); };
+  ecoutes.push(onSnapshot(doc(db, "stls_compta", "parametres"), s => { S.params = fusion(DEF, s.exists() ? s.data() : null); rafraichir(); }, erreur("Réglages")));
+  ecoutes.push(onSnapshot(collection(db, "stls_achats"), s => { S.achats = s.docs.map(d => d.data()); rafraichir(); }, erreur("Factures fournisseurs")));
+  ecoutes.push(onSnapshot(collection(db, "stls_fournisseurs"), s => { S.fournisseurs = s.docs.map(d => d.data()); rafraichir(); }, erreur("Fournisseurs")));
+  ecoutes.push(onSnapshot(query(collection(db, "stls_compta_exports"), where("agence", "==", "achats")), s => { S.exports = s.docs.map(d => d.data()); rafraichir(); }, e => console.error(e)));
+  render();
+}
+const errMsg = c => ({ "auth/invalid-credential": "E-mail ou mot de passe incorrect.", "auth/wrong-password": "E-mail ou mot de passe incorrect.", "auth/user-not-found": "Aucun compte avec cet e-mail.", "auth/too-many-requests": "Trop d'essais : réessaie dans quelques minutes." }[c] || "Connexion impossible (" + c + ").");
+async function login(){ $("#lg-err").textContent = ""; try{ await signInWithEmailAndPassword(auth, $("#lg-email").value.trim(), $("#lg-pass").value); }catch(e){ $("#lg-err").textContent = errMsg(e.code); } }
+$("#lg-btn").onclick = login; $("#lg-pass").addEventListener("keydown", e => { if(e.key === "Enter") login(); });
+$("#logout").onclick = () => signOut(auth);
+$("#ver").textContent = "v" + VERSION;
+onAuthStateChanged(auth, user => {
+  ecoutes.forEach(u => { try{ u(); }catch(e){} }); ecoutes = []; S.me = user;
+  if(!user){ $("#login").hidden = false; $("#app").hidden = true; return; }
+  $("#login").hidden = true; $("#app").hidden = false; $("#who").textContent = user.email; demarrer(user);
+});
+window.__compta = { S, analyser, ecrituresAchats, render };   // tests
+</script>
+</body>
+</html>
