@@ -59,12 +59,13 @@ tr.clic{cursor:pointer;} tr.clic:hover td{background:#fafaf6;}
   <p class="hint">Connecte-toi avec ton compte du TMS.</p>
   <div class="field"><label for="lg-email">E-mail</label><input id="lg-email" type="email" autocomplete="username"></div>
   <div class="field" style="margin-top:8px;"><label for="lg-pass">Mot de passe</label><input id="lg-pass" type="password" autocomplete="current-password"></div>
-  <div class="row" style="margin-top:12px;"><button class="btn primary" id="lg-btn">Se connecter</button></div>
+  <div class="row" style="margin-top:12px;"><button class="btn primary" id="lg-btn">Se connecter</button><a href="index.html" class="btn" style="text-decoration:none;color:inherit;">← Retour TMS</a></div>
   <div class="msg err" id="lg-err"></div>
 </div>
 
 <div class="app" id="app" hidden>
   <header class="top">
+    <a href="index.html" class="btn" id="btnRetourTms" style="text-decoration:none;color:inherit;padding:8px 12px;font-size:13px;" title="Revenir au TMS STLS">← Retour TMS</a>
     <h1>🧾 Facturation</h1><small id="ver"></small>
     <span class="sp"></span>
     <label class="field" style="margin:0;display:flex;align-items:center;gap:6px;"><span style="font-size:12.5px;color:var(--ink-soft);font-weight:600;">Agence</span><select id="agence" style="width:auto;"></select></label>
@@ -98,7 +99,7 @@ tr.clic{cursor:pointer;} tr.clic:hover td{background:#fafaf6;}
              stls_facturation_articles/{code} (catalogue)
    Lecture : tout compte du TMS ; écriture : administrateur (règles Firestore v38).
    ============================================================ */
-const VERSION = "1.6 (Factur-X)";
+const VERSION = "1.6.1 (Factur-X)";
 const firebaseConfig = {
   apiKey: "AIzaSyDEOdOoZyWmKZyDDe6c83TBBiMQUF5z1Qk",
   authDomain: "gestion-depot-de9a4.firebaseapp.com",
