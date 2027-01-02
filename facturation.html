@@ -74,6 +74,7 @@ tr.clic{cursor:pointer;} tr.clic:hover td{background:#fafaf6;}
   <div id="bandeau"></div>
   <div class="tuiles" id="tuiles">
     <button class="tuile" data-vue="factures"><span class="ic">🧾</span><span class="tt">Factures et avoirs</span><span class="nb" id="nb-brouillons"></span><span class="st">Brouillons à valider, PDF, avoirs</span></button>
+    <button class="tuile" data-vue="devis"><span class="ic">📝</span><span class="tt">Devis</span><span class="nb" id="nb-devis"></span><span class="st">Chiffrage, acceptation, facture</span></button>
     <button class="tuile" data-vue="societe"><span class="ic">🏢</span><span class="tt">Société et mentions</span><span class="st">Coordonnées, banque, mentions légales</span></button>
     <button class="tuile" data-vue="numeros"><span class="ic">🔢</span><span class="tt">Numérotation</span><span class="st">Factures, avoirs, devis</span></button>
     <button class="tuile" data-vue="compta"><span class="ic">📒</span><span class="tt">Comptes et TVA</span><span class="st">Journaux, TVA, sous-comptes de vente</span></button>
@@ -93,7 +94,7 @@ tr.clic{cursor:pointer;} tr.clic:hover td{background:#fafaf6;}
              stls_facturation_articles/{code} (catalogue)
    Lecture : tout compte du TMS ; écriture : administrateur (règles Firestore v38).
    ============================================================ */
-const VERSION = "1.1 (E2)";
+const VERSION = "1.2 (E3)";
 const firebaseConfig = {
   apiKey: "AIzaSyDEOdOoZyWmKZyDDe6c83TBBiMQUF5z1Qk",
   authDomain: "gestion-depot-de9a4.firebaseapp.com",
@@ -140,13 +141,13 @@ const DEF = {
       { compte: "707", libelle: "Ventes de marchandises (MMP-83)" }
     ],
     // compte de vente de chaque nature de ligne des factures de BL
-    affectation: { livraison: "7061", stockage: "7062", emporte: "7063", enlevement: "7064", montage: "7065", supplement: "7068", autre: "7068" }
+    affectation: { livraison: "7061", stockage: "7062", emporte: "7063", enlevement: "7064", montage: "7065", supplement: "7068", marchandise: "707", autre: "7068" }
   }
 };
 const fusion = (d, v) => { const o = JSON.parse(JSON.stringify(d)); if(!v) return o; Object.keys(v).forEach(k => { o[k] = (o[k] && typeof o[k] === "object" && !Array.isArray(o[k]) && v[k] && typeof v[k] === "object" && !Array.isArray(v[k])) ? fusion(o[k], v[k]) : v[k]; }); return o; };
 
 /* ---------- état ---------- */
-const S = { me: null, compte: null, admin: false, agences: [], agence: "", params: fusion(DEF, null), paramsMaj: null, clients: [], facClients: {}, articles: [], factures: [], vue: "factures", selClient: "", selArticle: null, selFacture: "", fOnglet: "brouillons", fFiltre: "", filtre: "" };
+const S = { me: null, compte: null, admin: false, agences: [], agence: "", params: fusion(DEF, null), paramsMaj: null, clients: [], facClients: {}, articles: [], factures: [], devis: [], devisEdit: null, dOnglet: "encours", dFiltre: "", vue: "factures", selClient: "", selArticle: null, selFacture: "", fOnglet: "brouillons", fFiltre: "", filtre: "" };
 let ecoutes = [];
 try{ const v = localStorage.getItem("stls-fact-vue"); if(v) S.vue = v; }catch(e){}
 
@@ -161,11 +162,12 @@ function tuiles(){
   document.querySelectorAll("#tuiles .tuile").forEach(b => b.classList.toggle("active", b.dataset.vue === S.vue));
   $("#nb-clients").textContent = S.clients.length ? S.clients.length : "";
   $("#nb-articles").textContent = S.articles.length ? S.articles.length : "";
+  const nbD = S.devis.filter(d => d.statut === "brouillon" || d.statut === "envoye").length; $("#nb-devis").textContent = nbD ? nbD + " en cours" : "";
   const nbB = S.factures.filter(f => f.statut === "brouillon").length; $("#nb-brouillons").textContent = nbB ? nbB + " à valider" : "";
 }
 function render(){
   bandeau(); tuiles();
-  const v = { factures: vueFactures, societe: vueSociete, numeros: vueNumeros, compta: vueCompta, clients: vueClients, catalogue: vueCatalogue }[S.vue] || vueFactures;
+  const v = { factures: vueFactures, devis: vueDevis, societe: vueSociete, numeros: vueNumeros, compta: vueCompta, clients: vueClients, catalogue: vueCatalogue }[S.vue] || vueFactures;
   $("#vue").innerHTML = v();
   if(!S.admin) document.querySelectorAll("#vue [data-admin]").forEach(e => { e.disabled = true; });
 }
@@ -393,7 +395,7 @@ async function supprimerArticle(){
    PDF, avoirs. Collection stls_factures (id = n° de lot pour une facture, AV-… pour un avoir) ;
    compteurs dans stls_facturation/compteurs. Une facture émise ne change plus (règles Firestore v39).
    ============================================================ */
-const CATEGORIES = { livraison: "Livraisons", stockage: "Stockage", emporte: "Emportés / réception SAV", enlevement: "Enlèvements / ramasses", montage: "Montage / installation", supplement: "Suppléments", autre: "Autres" };
+const CATEGORIES = { livraison: "Livraisons", stockage: "Stockage", emporte: "Emportés / réception SAV", enlevement: "Enlèvements / ramasses", montage: "Montage / installation", supplement: "Suppléments", marchandise: "Marchandises", autre: "Autres" };
 const r2 = v => Math.round((+v || 0) * 100) / 100;
 const isoJ = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 const frDate = iso => iso ? String(iso).slice(0, 10).split("-").reverse().join("/") : "";
@@ -451,15 +453,15 @@ function vueFactures(){
 function ficheFacture(f){
   const brouillon = f.statut === "brouillon", av = f.type === "AV", t = brouillon ? totaux(f.lignes) : (f.totaux || totaux(f.lignes));
   const ctl = brouillon ? controlesEmission(f) : null, cl = brouillon ? ctl.client : (f.client || {});
-  const editable = brouillon && av;
+  const editable = brouillon && (av || f.source === "devis");
   const lignes = (f.lignes || []).map((l, i) => '<tr><td>' + esc(l.designation) + (l.dateLivraison ? '<br><span class="hint" style="margin:0;">livré le ' + esc(frDate(l.dateLivraison)) + '</span>' : "") + '</td>' +
     '<td>' + esc(CATEGORIES[l.categorie] || l.categorie || "") + '<br><span class="hint" style="margin:0;">' + esc(brouillon ? compteLigne(l) : (l.compte || "")) + '</span></td>' +
     (editable ? '<td><input class="fl-qte" data-i="' + i + '" value="' + fr(l.qte) + '" style="width:60px;padding:5px;border:1px solid var(--line-strong);border-radius:6px;"></td><td><input class="fl-pu" data-i="' + i + '" value="' + fr(l.puHt) + '" style="width:90px;padding:5px;border:1px solid var(--line-strong);border-radius:6px;"></td>'
       : '<td>' + fr(l.qte) + '</td><td style="text-align:right;">' + eur(l.puHt) + '</td>') +
     '<td style="text-align:right;">' + eur(r2(l.montantHt)) + '</td><td>' + fr(Number(l.tva)) + ' %</td>' + (editable ? '<td><button class="btn danger fl-suppr" data-i="' + i + '" style="padding:3px 8px;">✕</button></td>' : "") + '</tr>').join("");
-  const titre = av ? (brouillon ? "Avoir en préparation" : "Avoir " + f.numero) : (brouillon ? "Brouillon de facture – lot " + f.lot : "Facture " + f.numero);
+  const titre = av ? (brouillon ? "Avoir en préparation" : "Avoir " + f.numero) : (brouillon ? "Brouillon de facture – " + (f.lot ? "lot " + f.lot : f.devis ? "devis " + f.devis.numero : f.id) : "Facture " + f.numero);
   return '<div class="card" style="border:2px solid var(--accent);"><h2>' + esc(titre) + '</h2>' +
-    '<p class="hint">' + esc(cl.nom || f.clientNom) + ' (' + esc(f.clientCode) + ')' + (f.periode && f.periode.libelle ? ' · période : ' + esc(f.periode.libelle) : "") + (av && f.avoirDe ? ' · sur la facture ' + esc(f.avoirDe.numero) : "") +
+    '<p class="hint">' + esc(cl.nom || f.clientNom) + ' (' + esc(f.clientCode) + ')' + (f.periode && f.periode.libelle ? ' · période : ' + esc(f.periode.libelle) : "") + (av && f.avoirDe ? ' · sur la facture ' + esc(f.avoirDe.numero) : "") + (f.devis ? ' · selon devis ' + esc(f.devis.numero) : "") +
     (brouillon ? ' · créé le ' + esc(new Date(f.creeLe).toLocaleString("fr-FR")) + ' par ' + esc(f.creePar || "?") : ' · émis le ' + esc(frDate(f.dateFacture)) + ' par ' + esc(f.emisePar || "?") + ' · échéance ' + esc(frDate(f.echeance))) + '</p>' +
     (ctl && ctl.bloq.length ? '<div class="alerte err">⛔ Validation impossible :<br>• ' + ctl.bloq.map(esc).join("<br>• ") + '</div>' : "") +
     (ctl && ctl.avert.length ? '<div class="alerte">⚠ ' + ctl.avert.map(esc).join("<br>⚠ ") + '</div>' : "") +
@@ -508,6 +510,7 @@ async function emettre(f){
   // traces sur les BL (Livraisons) et sur la facture d'origine d'un avoir
   try{
     if(type === "FA") for(const bl of f.bls || []) await updateDoc(doc(db, "stls_depot", "agency_" + f.agence, "bonsLivraison", bl), { "facturation.factureNumero": numero, "facturation.factureId": f.id });
+    if(type === "FA" && f.devis) await updateDoc(doc(db, "stls_devis", f.devis.id), { factureNumero: numero });
     if(type === "AV" && f.avoirDe){
       await updateDoc(doc(db, "stls_factures", f.avoirDe.id), { avoirs: arrayUnion({ id: f.id, numero, ht: t.ht, ttc: t.ttc, total: !!f.avoirTotal }) });
       if(f.remettreBL) for(const bl of f.bls || []) await updateDoc(doc(db, "stls_depot", "agency_" + f.agence, "bonsLivraison", bl), { "facturation.statut": "a_facturer", "facturation.lot": deleteField(), "facturation.factureNumero": deleteField(), "facturation.factureId": deleteField(), "facturation.avoirNumero": numero });
@@ -519,9 +522,10 @@ async function emettre(f){
 }
 async function supprimerBrouillon(f){
   const av = f.type === "AV";
-  if(!confirm("Supprimer ce brouillon ?" + (av ? "" : "\n\nLes " + (f.bls || []).length + " BL repassent « à facturer » dans Livraisons (statut 50)."))) return;
+  if(!confirm("Supprimer ce brouillon ?" + (av ? "" : (f.devis ? "\n\nLe devis " + f.devis.numero + " redevient « accepté »." : "\n\nLes " + (f.bls || []).length + " BL repassent « à facturer » dans Livraisons (statut 50).")))) return;
   try{
     if(!av) for(const bl of f.bls || []) await updateDoc(doc(db, "stls_depot", "agency_" + f.agence, "bonsLivraison", bl), { "facturation.statut": "a_facturer", "facturation.lot": deleteField(), "facturation.factureeLe": deleteField(), "facturation.facturePar": deleteField() });
+    if(f.devis) await updateDoc(doc(db, "stls_devis", f.devis.id), { statut: "accepte", factureId: deleteField() });
     await deleteDoc(doc(db, "stls_factures", f.id)); S.selFacture = ""; render(); toast("Brouillon supprimé");
   }catch(e){ console.error(e); msg("msgFacture", "Suppression refusée (" + (e.code || "erreur") + ")"); }
 }
@@ -540,18 +544,19 @@ async function sauverLignesAvoir(f){
   document.querySelectorAll(".fl-pu").forEach(i => { L[+i.dataset.i].puHt = num(i.value); });
   for(const l of L){ if(!(l.qte >= 0) || !(l.puHt >= 0)) return msg("msgFacture", "Quantité ou prix invalide."); l.montantHt = r2(l.qte * l.puHt); }
   const orig = S.factures.find(x => x.id === (f.avoirDe || {}).id), tO = orig ? (orig.totaux || totaux(orig.lignes)).ht : Infinity, tA = totaux(L).ht;
-  if(tA > tO + 0.001) return msg("msgFacture", "L'avoir ne peut pas dépasser la facture d'origine (" + eur(tO) + " HT).");
-  try{ await updateDoc(doc(db, "stls_factures", f.id), { lignes: L, avoirTotal: Math.abs(tA - tO) < 0.005 }); msg("msgFacture", "✓ Lignes enregistrées.", true); }
+  if(f.type === "AV" && tA > tO + 0.001) return msg("msgFacture", "L'avoir ne peut pas dépasser la facture d'origine (" + eur(tO) + " HT).");
+  try{ await updateDoc(doc(db, "stls_factures", f.id), f.type === "AV" ? { lignes: L, avoirTotal: Math.abs(tA - tO) < 0.005 } : { lignes: L }); msg("msgFacture", "✓ Lignes enregistrées.", true); }
   catch(e){ msg("msgFacture", "Enregistrement refusé (" + (e.code || "erreur") + ")"); }
 }
 
 /* ---------- PDF ---------- */
 function pdfFacture(f){
   if(!window.jspdf) return toast("Générateur PDF indisponible (connexion ?)");
-  const brouillon = f.statut === "brouillon", av = f.type === "AV";
-  const s = brouillon ? S.params.societe : (f.societe || {}), m = brouillon ? S.params.mentions : (f.mentions || {}), cl = brouillon ? clientInstantane(f.clientCode) : (f.client || {});
-  const lignes = brouillon ? f.lignes.map(l => Object.assign({}, l, { compte: compteLigne(l) })) : f.lignes, t = brouillon ? totaux(lignes) : f.totaux;
-  const date = brouillon ? isoJ(new Date()) : f.dateFacture, ech = brouillon ? echeanceDe(date, cl.conditions) : f.echeance;
+  const brouillon = f.statut === "brouillon", av = f.type === "AV", de = f.type === "DE";
+  const vivant = brouillon || de;   // devis et brouillons : coordonnées du moment ; document émis : copie figée
+  const s = vivant ? S.params.societe : (f.societe || {}), m = vivant ? S.params.mentions : (f.mentions || {}), cl = de ? devisClient(f) : brouillon ? clientInstantane(f.clientCode) : (f.client || {});
+  const lignes = vivant ? f.lignes.map(l => Object.assign({}, l, { compte: compteLigne(l) })) : f.lignes, t = vivant ? totaux(lignes) : f.totaux;
+  const date = de ? (f.dateDevis || isoJ(new Date())) : brouillon ? isoJ(new Date()) : f.dateFacture, ech = de ? (f.validite || ajoutJours(f.dateDevis, f.validiteJours || 30)) : brouillon ? echeanceDe(date, cl.conditions) : f.echeance;
   const { jsPDF } = window.jspdf, d = new jsPDF({ unit: "mm", format: "a4" }), e2 = v => (r2(v)).toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " €";
   const W = 210, M = 14; let y = 14, page = 1;
   const pied = () => {
@@ -565,14 +570,14 @@ function pdfFacture(f){
     if(s.logo){ try{ const p = d.getImageProperties(s.logo), h = 18, w = Math.min(60, p.width * h / p.height); d.addImage(s.logo, s.logo.indexOf("image/png") > 0 ? "PNG" : "JPEG", M, yl, w, h); yl += 21; }catch(e){} }
     d.setFont("helvetica", "bold"); d.setFontSize(12); d.text(s.raisonSociale || "", M, yl + 2); d.setFont("helvetica", "normal"); d.setFontSize(8.5);
     d.text([s.adresse1, s.adresse2, [s.cp, s.ville].filter(Boolean).join(" "), [s.tel, s.email].filter(Boolean).join(" · ")].filter(Boolean), M, yl + 7);
-    d.setFont("helvetica", "bold"); d.setFontSize(18); d.text(av ? "AVOIR" : "FACTURE", W - M, 20, { align: "right" });
+    d.setFont("helvetica", "bold"); d.setFontSize(18); d.text(de ? "DEVIS" : av ? "AVOIR" : "FACTURE", W - M, 20, { align: "right" });
     d.setFontSize(10); d.text(brouillon ? "Brouillon – sans valeur" : "N° " + f.numero, W - M, 27, { align: "right" }); d.setFont("helvetica", "normal"); d.setFontSize(9);
-    d.text(["Date : " + frDate(date), av ? "" : "Échéance : " + frDate(ech), "Code client : " + (cl.code || f.clientCode)].filter(Boolean), W - M, 33, { align: "right" });
+    d.text(["Date : " + frDate(date), de ? "Valable jusqu'au : " + frDate(ech) : av ? "" : "Échéance : " + frDate(ech), (cl.code || f.clientCode) ? "Code client : " + (cl.code || f.clientCode) : ""].filter(Boolean), W - M, 33, { align: "right" });
     const bx = 112, by = 48; d.setDrawColor(180); d.roundedRect(bx, by, W - M - bx, 34, 2, 2); d.setDrawColor(0);
     d.setFont("helvetica", "bold"); d.setFontSize(10.5); d.text(d.splitTextToSize(cl.nom || "", W - M - bx - 8), bx + 4, by + 7); d.setFont("helvetica", "normal"); d.setFontSize(9);
     d.text([cl.adresse1, cl.adresse2, [cl.cp, cl.ville].filter(Boolean).join(" "), cl.siren ? "SIREN " + cl.siren : "", cl.tvaIntra ? "TVA " + cl.tvaIntra : ""].filter(Boolean), bx + 4, by + 13);
     y = 88;
-    const ref = [av && f.avoirDe ? "Avoir sur la facture n° " + f.avoirDe.numero + " du " + frDate(f.avoirDe.date) : "", f.periode && f.periode.libelle ? "Période : " + f.periode.libelle : "", f.lot ? "Réf. : " + f.lot : "", "Nature de l'opération : prestations de services"].filter(Boolean).join("   ·   ");
+    const ref = [av && f.avoirDe ? "Avoir sur la facture n° " + f.avoirDe.numero + " du " + frDate(f.avoirDe.date) : "", f.periode && f.periode.libelle ? "Période : " + f.periode.libelle : "", de && f.objet ? "Objet : " + f.objet : "", f.devis ? "Selon devis n° " + f.devis.numero + " du " + frDate(f.devis.date) : "", f.lot ? "Réf. : " + f.lot : "", "Nature de l'opération : " + natureOp(lignes)].filter(Boolean).join("   ·   ");
     d.setFontSize(8.5); d.text(d.splitTextToSize(ref, W - 2 * M), M, y); y += 7;
     d.setFillColor(235, 238, 232); d.rect(M, y - 4, W - 2 * M, 7, "F"); d.setFont("helvetica", "bold"); d.setFontSize(8.5);
     d.text("Désignation", M + 2, y); d.text("Qté", 140, y, { align: "right" }); d.text("PU HT", 160, y, { align: "right" }); d.text("Montant HT", 184, y, { align: "right" }); d.text("TVA", W - M - 1, y, { align: "right" });
@@ -590,18 +595,207 @@ function pdfFacture(f){
   y += 3; const tx = 122;
   const lt = (a, b, gras) => { d.setFont("helvetica", gras ? "bold" : "normal"); d.text(a, tx, y); d.text(b, W - M - 1, y, { align: "right" }); y += 6; };
   lt("Total HT", e2(t.ht)); Object.keys(t.tva).forEach(k => lt("TVA " + fr(Number(k)) + " % (base " + e2(t.tva[k].base) + ")", e2(t.tva[k].montant)));
-  d.setDrawColor(120); d.line(tx, y - 4, W - M, y - 4); lt(av ? "Total TTC de l'avoir" : "Net à payer TTC", e2(t.ttc), true); d.setFont("helvetica", "normal");
+  d.setDrawColor(120); d.line(tx, y - 4, W - M, y - 4); lt(de ? "Total TTC" : av ? "Total TTC de l'avoir" : "Net à payer TTC", e2(t.ttc), true); d.setFont("helvetica", "normal");
   y += 4; d.setFontSize(8);
-  const cond = av ? ["Avoir à déduire de vos prochains règlements ou remboursé sur demande."] : [
+  const cond = de ? ["Devis valable jusqu'au " + frDate(ech) + ".", "Conditions de paiement : " + (CONDITIONS[cl.conditions] || "") + " · Règlement par " + (MODES[cl.mode] || "").toLowerCase() + ".", f.notes || ""] : av ? ["Avoir à déduire de vos prochains règlements ou remboursé sur demande."] : [
     "Conditions de paiement : " + (CONDITIONS[cl.conditions] || "") + (ech ? " – échéance le " + frDate(ech) : "") + " · Règlement par " + (MODES[cl.mode] || "").toLowerCase() + ".",
     s.iban ? "IBAN " + s.iban.replace(/(.{4})/g, "$1 ").trim() + (s.bic ? " · BIC " + s.bic : "") + (s.banque ? " · " + s.banque : "") : "",
     m.penalites || "", "Indemnité forfaitaire pour frais de recouvrement en cas de retard : " + (m.indemnite || 40) + " €.", m.escompte || ""];
-  if(m.tvaSurDebits) cond.push("Option pour le paiement de la TVA d'après les débits.");
+  if(m.tvaSurDebits && !de) cond.push("Option pour le paiement de la TVA d'après les débits.");
   if(m.mentionLibre) cond.push(m.mentionLibre);
-  d.text(d.splitTextToSize(cond.filter(Boolean).join("\n"), W - 2 * M), M, y);
+  const ct = d.splitTextToSize(cond.filter(Boolean).join("\n"), W - 2 * M); d.text(ct, M, y); y += ct.length * 3.6 + 5;
+  if(de){
+    if(y + 32 > 282){ pied(); d.addPage(); page++; y = 20; }
+    const bx = W - M - 84; d.setDrawColor(150); d.roundedRect(bx, y, 84, 30, 2, 2); d.setDrawColor(0);
+    d.setFont("helvetica", "bold"); d.setFontSize(9); d.text("Bon pour accord", bx + 4, y + 6); d.setFont("helvetica", "normal"); d.setFontSize(7.5);
+    d.text(["Date, signature et cachet du client,", "précédés de la mention « Bon pour accord »"], bx + 4, y + 11);
+  }
   pied();
-  const nom = (brouillon ? "brouillon-" + (f.lot || f.id) : f.numero) + " - " + (cl.nom || f.clientCode);
+  const nom = (de ? (f.numero || "devis-brouillon") : brouillon ? "brouillon-" + (f.lot || f.id) : f.numero) + " - " + (cl.nom || f.clientCode || "");
   const a = document.createElement("a"); a.href = URL.createObjectURL(d.output("blob")); a.download = nom.replace(/[\\/:*?"<>|]+/g, " ") + ".pdf"; document.body.appendChild(a); a.click(); a.remove();
+}
+
+/* ============================================================
+   E3 : devis. Collection stls_devis (id DV-…, un devis par document) ; compteur stls_devis_compteurs/DE.
+   Destinataire : un client du TMS ou un prospect / particulier. Brouillon → « Finaliser » (n° DE-…, envoyé) → accepté / refusé →
+   « Créer la facture » (brouillon dans stls_factures, source devis, à valider comme les autres). Règles Firestore v40.
+   ============================================================ */
+const STATUTS_DE = { brouillon: ["Brouillon", "b-off"], envoye: ["Envoyé", "b-warn"], accepte: ["Accepté", "b-ok"], refuse: ["Refusé", "b-off"], facture: ["Facturé", "b-ok"] };
+const ajoutJours = (iso, n) => { const d = new Date((iso || isoJ(new Date())) + "T12:00:00"); d.setDate(d.getDate() + (+n || 0)); return isoJ(d); };
+const devisExpire = d => d.statut === "envoye" && d.validite && d.validite < isoJ(new Date());
+function devisClient(d){
+  if(d.clientCode) return clientInstantane(d.clientCode);
+  const p = d.prospect || {};
+  return { code: "", nom: p.nom || "", adresse1: p.adresse1 || "", adresse2: "", cp: p.cp || "", ville: p.ville || "", siren: p.siren || "", tvaIntra: p.siren ? tvaDepuisSiren(p.siren) : "", emails: p.email || "", tel: p.tel || "", conditions: S.params.mentions.conditionsDefaut, mode: S.params.mentions.modeDefaut };
+}
+function natureOp(lignes){
+  const b = (lignes || []).some(l => l.categorie === "marchandise" || /^707/.test(l.compte || "")), p = (lignes || []).some(l => !(l.categorie === "marchandise" || /^707/.test(l.compte || "")));
+  return b && p ? "livraison de biens et prestations de services" : b ? "livraison de biens" : "prestations de services";
+}
+function nouveauDevis(){
+  return { type: "DE", statut: "brouillon", agence: S.agence, clientCode: "", prospect: {}, objet: "", dateDevis: isoJ(new Date()), validiteJours: 30, notes: "", lignes: [] };
+}
+
+/* ---------- liste ---------- */
+function vueDevis(){
+  const on = S.dOnglet || "encours", q = (S.dFiltre || "").toLowerCase();
+  const listes = { encours: S.devis.filter(d => d.statut === "brouillon" || d.statut === "envoye"), acceptes: S.devis.filter(d => d.statut === "accepte"), clos: S.devis.filter(d => d.statut === "refuse" || d.statut === "facture") };
+  const l = listes[on].filter(d => !q || [d.numero, d.clientNom, d.objet].join(" ").toLowerCase().includes(q)).sort((a, b) => String(b.numero || "~" + b.creeLe).localeCompare(String(a.numero || "~" + a.creeLe)));
+  const bt = (k, lib) => '<button class="btn' + (on === k ? " primary" : "") + '" data-donglet="' + k + '">' + lib + ' (' + listes[k].length + ')</button>';
+  return (S.devisEdit ? editeurDevis(S.devisEdit) : "") + '<div class="card"><h2>📝 Devis de l\'agence ' + esc(S.agence) + '</h2>' +
+    '<p class="hint">Un devis reste modifiable jusqu\'à son acceptation. Accepté, il devient une facture en un clic (brouillon à valider dans Factures et avoirs).</p>' +
+    '<div class="row" style="margin-bottom:10px;"><button class="btn primary" id="dNouveau">+ Nouveau devis</button>' + bt("encours", "En cours") + bt("acceptes", "Acceptés") + bt("clos", "Facturés / refusés") +
+    '<input id="dFiltre" placeholder="N°, client, objet…" value="' + esc(S.dFiltre || "") + '" style="flex:1;min-width:160px;padding:9px;border:1px solid var(--line-strong);border-radius:9px;"></div>' +
+    '<table><thead><tr><th>N°</th><th>Date</th><th>Client</th><th>Objet</th><th style="text-align:right;">HT</th><th>Statut</th></tr></thead><tbody>' +
+    l.map(d => { const st = STATUTS_DE[d.statut] || ["?", "b-off"], t = d.totaux || totaux(d.lignes);
+      return '<tr class="clic" data-devis="' + esc(d.id) + '"' + (S.devisEdit && S.devisEdit.id === d.id ? ' style="background:var(--accent-light);"' : "") + '><td><b>' + esc(d.numero || "—") + '</b></td><td>' + esc(frDate(d.dateDevis)) + '</td><td>' + esc(d.clientNom || "") + (d.clientCode ? "" : ' <span class="badge b-off">prospect</span>') + '</td><td>' + esc(d.objet || "") + '</td>' +
+        '<td style="text-align:right;">' + eur(t.ht) + '</td><td><span class="badge ' + st[1] + '">' + st[0] + '</span>' + (devisExpire(d) ? ' <span class="badge b-warn">expiré</span>' : "") + '</td></tr>'; }).join("") +
+    (l.length ? "" : '<tr><td colspan="6" class="hint">Rien ici.</td></tr>') + '</tbody></table></div>';
+}
+
+/* ---------- éditeur ---------- */
+function editeurDevis(d){
+  const fige = !(d.statut === "brouillon" || d.statut === "envoye"), dis = fige ? " disabled" : "", t = totaux(d.lignes.filter(l => l.montantHt >= 0));
+  const inp = (id, val, o) => '<input id="' + id + '" value="' + esc(val) + '"' + dis + (o && o.mode ? ' inputmode="' + o.mode + '"' : "") + (o && o.type ? ' type="' + o.type + '"' : "") + (o && o.ph ? ' placeholder="' + esc(o.ph) + '"' : "") + '>';
+  const fld = (id, lib, val, o) => '<div class="field"' + (o && o.large ? ' style="grid-column:1/-1;"' : "") + '><label for="' + id + '">' + esc(lib) + '</label>' + inp(id, val, o) + '</div>';
+  const p = d.prospect || {}, cv = {}; S.params.compta.comptesVente.forEach(x => { cv[x.compte] = x.libelle; });
+  const st = STATUTS_DE[d.statut] || ["?", "b-off"];
+  const lignes = d.lignes.map((l, i) => '<tr data-i="' + i + '"><td><input class="dl-des" value="' + esc(l.designation) + '"' + dis + ' style="width:100%;padding:5px;border:1px solid var(--line-strong);border-radius:6px;"></td>' +
+    '<td><select class="dl-cat"' + dis + ' style="padding:5px;border:1px solid var(--line-strong);border-radius:6px;">' + Object.keys(CATEGORIES).map(k => '<option value="' + k + '"' + (k === l.categorie ? " selected" : "") + '>' + esc(CATEGORIES[k]) + '</option>').join("") + '</select><br><span class="hint" style="margin:0;">' + esc(compteLigne(l) + (cv[compteLigne(l)] ? " – " + cv[compteLigne(l)] : "")) + '</span></td>' +
+    '<td><input class="dl-qte" value="' + fr(l.qte) + '"' + dis + ' inputmode="decimal" style="width:60px;padding:5px;border:1px solid var(--line-strong);border-radius:6px;"></td>' +
+    '<td><input class="dl-pu" value="' + fr(l.puHt) + '"' + dis + ' inputmode="decimal" style="width:90px;padding:5px;border:1px solid var(--line-strong);border-radius:6px;"></td>' +
+    '<td><select class="dl-tva"' + dis + ' style="padding:5px;border:1px solid var(--line-strong);border-radius:6px;">' + TAUX_TVA.map(x => '<option value="' + x + '"' + (String(l.tva) === x ? " selected" : "") + '>' + fr(Number(x)) + ' %</option>').join("") + '</select></td>' +
+    '<td style="text-align:right;" class="dl-mt">' + eur(l.montantHt) + '</td>' + (fige ? "" : '<td><button class="btn danger dl-suppr" data-i="' + i + '" style="padding:3px 8px;">✕</button></td>') + '</tr>').join("");
+  return '<div class="card" id="devisEditeur" style="border:2px solid var(--accent);"><h2>' + (d.numero ? "Devis " + esc(d.numero) : d.id ? "Devis en préparation" : "Nouveau devis") + ' <span class="badge ' + st[1] + '">' + st[0] + '</span>' + (devisExpire(d) ? ' <span class="badge b-warn">validité dépassée</span>' : "") + '</h2>' +
+    (d.creeLe ? '<p class="hint">Créé le ' + esc(new Date(d.creeLe).toLocaleString("fr-FR")) + ' par ' + esc(d.creePar || "?") + (d.majLe ? ' · modifié le ' + esc(new Date(d.majLe).toLocaleString("fr-FR")) + ' par ' + esc(d.majPar || "?") : "") + (d.factureId ? ' · facture : ' + esc(d.factureNumero || "brouillon " + d.factureId) : "") + '</p>' : "") +
+    '<div class="grid"><div class="field"><label for="dv-client">Client</label><select id="dv-client"' + dis + '><option value="">— Prospect / particulier —</option>' + S.clients.map(c => '<option value="' + esc(c.code) + '"' + (c.code === d.clientCode ? " selected" : "") + '>' + esc(c.nom + " (" + c.code + ")") + '</option>').join("") + '</select></div>' +
+    fld("dv-objet", "Objet", d.objet || "", { ph: "Livraison et pose cuisine – chantier DUPONT" }) + fld("dv-date", "Date du devis", d.dateDevis || "", { type: "date" }) + fld("dv-validite", "Validité (jours)", String(d.validiteJours || 30), { mode: "numeric" }) + '</div>' +
+    (d.clientCode ? "" : '<h3>Prospect / particulier</h3><div class="grid">' + fld("dv-p-nom", "Nom", p.nom || "") + fld("dv-p-adresse1", "Adresse", p.adresse1 || "") + fld("dv-p-cp", "Code postal", p.cp || "", { mode: "numeric" }) + fld("dv-p-ville", "Ville", p.ville || "") +
+      fld("dv-p-email", "E-mail", p.email || "") + fld("dv-p-tel", "Téléphone", p.tel || "", { mode: "tel" }) + fld("dv-p-siren", "SIREN (professionnel)", p.siren || "", { mode: "numeric" }) + '</div>' +
+      '<p class="hint">Pour le facturer, il faudra d\'abord le créer comme client dans Gestion Dépôt, puis le choisir ci-dessus.</p>') +
+    '<h3>Lignes</h3><table><thead><tr><th>Désignation</th><th>Nature / compte</th><th>Qté</th><th>PU HT</th><th>TVA</th><th style="text-align:right;">Montant HT</th>' + (fige ? "" : "<th></th>") + '</tr></thead><tbody id="dv-lignes">' + lignes +
+    (d.lignes.length ? "" : '<tr><td colspan="7" class="hint">Aucune ligne : ajoute un article du catalogue ou une ligne libre.</td></tr>') + '</tbody></table>' +
+    (fige ? "" : '<div class="row" style="margin-top:8px;"><select id="dv-article" style="padding:8px;border:1px solid var(--line-strong);border-radius:9px;max-width:340px;"><option value="">Article du catalogue…</option>' +
+      S.articles.filter(a => a.actif !== false).map(a => '<option value="' + esc(a.code) + '">' + esc(a.code + " – " + a.libelle + (typeof a.prixHT === "number" ? " (" + eur(a.prixHT) + ")" : "")) + '</option>').join("") + '</select><button class="btn" id="dAjoutArticle">Ajouter l\'article</button><button class="btn" id="dAjoutLibre">+ Ligne libre</button></div>') +
+    '<div id="dv-totaux">' + totauxDevisHtml(t) + '</div>' +
+    '<div class="field" style="margin-top:8px;"><label for="dv-notes">Conditions particulières (imprimées sur le devis)</label><textarea id="dv-notes" rows="2"' + dis + '>' + esc(d.notes || "") + '</textarea></div>' +
+    '<div class="row" style="margin-top:12px;">' +
+    (fige ? "" : '<button class="btn primary" id="dEnregistrer">Enregistrer</button>') +
+    (d.statut === "brouillon" ? '<button class="btn primary" id="dFinaliser">✅ Finaliser et numéroter</button>' : "") +
+    '<button class="btn" id="dPdf">📄 ' + (d.numero ? "PDF" : "Aperçu PDF") + '</button>' +
+    (d.statut === "envoye" ? '<button class="btn" id="dAccepte">✔ Accepté</button><button class="btn" id="dRefuse">✖ Refusé</button>' : "") +
+    (d.statut === "accepte" ? '<button class="btn primary" id="dFacturer"' + (d.clientCode ? "" : ' disabled title="Rattache d\'abord le devis à un client du TMS"') + '>🧾 Créer la facture</button>' : "") +
+    (d.statut === "accepte" || d.statut === "refuse" ? '<button class="btn" id="dRouvrir">↺ Remettre en cours</button>' : "") +
+    (d.id ? '<button class="btn" id="dDupliquer">⧉ Dupliquer</button>' : "") +
+    (d.id && d.statut === "brouillon" ? '<button class="btn danger" id="dSupprimer">Supprimer</button>' : "") +
+    '<button class="btn" id="dFermer">Fermer</button></div><div class="msg" id="msgDevis"></div></div>';
+}
+function totauxDevisHtml(t){
+  return '<div style="display:flex;justify-content:flex-end;margin-top:10px;"><table style="width:auto;min-width:280px;"><tbody><tr><td>Total HT</td><td style="text-align:right;"><b>' + eur(t.ht) + '</b></td></tr>' +
+    Object.keys(t.tva).map(k => '<tr><td>TVA ' + fr(Number(k)) + ' % sur ' + eur(t.tva[k].base) + '</td><td style="text-align:right;">' + eur(t.tva[k].montant) + '</td></tr>').join("") +
+    '<tr><td><b>Total TTC</b></td><td style="text-align:right;"><b>' + eur(t.ttc) + '</b></td></tr></tbody></table></div>';
+}
+// recopie les champs de l'éditeur dans S.devisEdit (appelé à chaque saisie)
+function lireDevis(){
+  const d = S.devisEdit; if(!d || !$("#devisEditeur")) return;
+  const v = id => (($("#" + id) || {}).value || "").trim();
+  if($("#dv-client")) d.clientCode = v("dv-client");
+  if($("#dv-p-nom")) d.prospect = { nom: v("dv-p-nom"), adresse1: v("dv-p-adresse1"), cp: v("dv-p-cp"), ville: v("dv-p-ville"), email: v("dv-p-email"), tel: v("dv-p-tel"), siren: v("dv-p-siren").replace(/\D/g, "") };
+  if($("#dv-objet")) d.objet = v("dv-objet");
+  if($("#dv-date")) d.dateDevis = v("dv-date");
+  if($("#dv-validite")) d.validiteJours = parseInt(v("dv-validite"), 10) || 30;
+  if($("#dv-notes")) d.notes = $("#dv-notes").value;
+  document.querySelectorAll("#dv-lignes tr[data-i]").forEach(tr => {
+    const l = d.lignes[+tr.dataset.i]; if(!l) return; const q = s => tr.querySelector(s);
+    l.designation = q(".dl-des").value; const cat = q(".dl-cat").value; if(cat !== l.categorie){ l.categorie = cat; delete l.compte; }
+    l.qte = num(q(".dl-qte").value); l.puHt = num(q(".dl-pu").value); l.tva = q(".dl-tva").value;
+    l.montantHt = (l.qte >= 0 && l.puHt >= 0) ? r2(l.qte * l.puHt) : NaN;
+    q(".dl-mt").textContent = eur(l.montantHt);
+  });
+  const t = $("#dv-totaux"); if(t) t.innerHTML = totauxDevisHtml(totaux(d.lignes.filter(l => l.montantHt >= 0)));
+}
+function ajouterArticleDevis(code){
+  const a = S.articles.find(x => x.code === code); if(!a) return;
+  const aff = S.params.compta.affectation || {};
+  const cat = a.type === "marchandise" ? "marchandise" : (Object.keys(CATEGORIES).find(k => aff[k] === a.compte && k !== "autre") || "autre");
+  const pu = typeof a.prixHT === "number" ? a.prixHT : 0;
+  S.devisEdit.lignes.push({ article: a.code, designation: a.libelle + (a.unite ? " (" + a.unite + ")" : ""), categorie: cat, compte: a.compte, qte: 1, puHt: pu, montantHt: pu, tva: String(a.tva != null ? a.tva : "20") });
+}
+function verifDevis(d){
+  if(!d.clientCode && !(d.prospect && d.prospect.nom)) return "Choisis un client ou indique le nom du prospect.";
+  if(!d.clientCode && d.prospect.siren && d.prospect.siren.length !== 9) return "Le SIREN doit compter 9 chiffres.";
+  if(!d.clientCode && d.prospect.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.prospect.email)) return "E-mail du prospect invalide.";
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(d.dateDevis || "")) return "Date du devis invalide.";
+  if(!(d.validiteJours >= 1 && d.validiteJours <= 365)) return "Validité entre 1 et 365 jours.";
+  if(!d.lignes.length) return "Ajoute au moins une ligne.";
+  for(const l of d.lignes){ if(!String(l.designation || "").trim()) return "Une ligne n'a pas de désignation."; if(!(l.qte >= 0) || !(l.puHt >= 0)) return "Quantité ou prix invalide sur « " + l.designation + " »."; }
+  return "";
+}
+async function enregistrerDevis(){
+  lireDevis(); const d = S.devisEdit, err = verifDevis(d); if(err) return msg("msgDevis", err);
+  const o = JSON.parse(JSON.stringify(d)), maintenant = new Date().toISOString();
+  if(o.clientCode) delete o.prospect; else o.clientCode = "";
+  o.lignes = o.lignes.map(l => { const x = { designation: l.designation.trim(), categorie: l.categorie || "autre", qte: l.qte, puHt: l.puHt, montantHt: r2(l.qte * l.puHt), tva: String(l.tva) }; if(l.compte) x.compte = l.compte; if(l.article) x.article = l.article; return x; });
+  o.type = "DE"; o.validite = ajoutJours(o.dateDevis, o.validiteJours); o.clientNom = devisClient(o).nom; o.totaux = totaux(o.lignes); o.majLe = maintenant; o.majPar = qui();
+  if(!o.id){ o.id = "DV-" + S.agence + "-" + Date.now().toString(36); o.agence = S.agence; o.statut = "brouillon"; o.creeLe = maintenant; o.creePar = qui(); }
+  try{ await setDoc(doc(db, "stls_devis", o.id), o); S.devisEdit = o; render(); msg("msgDevis", "✓ Enregistré.", true); return true; }
+  catch(e){ console.error(e); return msg("msgDevis", "Enregistrement refusé (" + (e.code || "erreur") + ")" + (e.code === "permission-denied" ? " : publie les règles Firestore v40." : "")); }
+}
+async function finaliserDevis(){
+  if(!(await enregistrerDevis())) return;
+  const d = S.devisEdit; if(d.numero) return;
+  const N = JSON.parse(JSON.stringify(S.params.numerotation.DE));
+  if(!N.confirme && S.admin){
+    const rep = prompt("Premier devis numéroté par le TMS.\nQuel numéro doit-il porter ? (celui qui suit ton dernier devis EBP)\n\nAperçu : " + numeroFmt(N, new Date().getFullYear(), N.prochain), String(N.prochain));
+    if(rep === null) return;
+    const n = parseInt(rep, 10); if(!(n >= 1 && n < Math.pow(10, N.chiffres))) return msg("msgDevis", "Numéro de départ invalide.");
+    N.prochain = n; N.confirme = true; await sauverParams({ numerotation: Object.assign({}, S.params.numerotation, { DE: N }) });
+  }
+  if(!confirm("Finaliser le devis pour " + d.clientNom + " (" + eur(d.totaux.ttc) + " TTC) ?\n\nIl reçoit son numéro et passe « envoyé ». Le PDF se télécharge.")) return;
+  const annee = new Date().getFullYear(); let numero = "";
+  try{
+    await runTransaction(db, async tx => {
+      const cRef = doc(db, "stls_devis_compteurs", "DE"), dRef = doc(db, "stls_devis", d.id);
+      const cs = await tx.get(cRef), ds = await tx.get(dRef);
+      if(!ds.exists() || ds.data().numero) throw new Error("déjà numéroté ou supprimé");
+      const cpt = cs.exists() ? cs.data() : null; let n = cpt ? cpt.prochain : N.prochain; if(cpt && N.annuel && cpt.annee !== annee) n = 1;
+      numero = numeroFmt(N, annee, n);
+      tx.set(cRef, { annee, prochain: n + 1, dernier: numero, le: new Date().toISOString() });
+      tx.update(dRef, { numero, statut: "envoye", envoyeLe: new Date().toISOString(), envoyePar: qui() });
+    });
+  }catch(e){ console.error(e); return msg("msgDevis", "Numérotation refusée (" + (e.code || e.message || "erreur") + ")" + (e.code === "permission-denied" ? " : publie les règles Firestore v40." : "")); }
+  if(S.admin && !S.params.numerotation.DE.verrouille) await sauverParams({ numerotation: Object.assign({}, S.params.numerotation, { DE: Object.assign({}, S.params.numerotation.DE, { verrouille: true, confirme: true }) }) });
+  Object.assign(S.devisEdit, { numero, statut: "envoye" }); render(); toast("Devis " + numero + " finalisé"); pdfFacture(S.devisEdit);
+}
+async function statutDevis(st){
+  const d = S.devisEdit, patch = { statut: st, majLe: new Date().toISOString(), majPar: qui() };
+  if(st === "accepte") patch.accepteLe = isoJ(new Date());
+  if(st === "refuse") patch.refuseLe = isoJ(new Date());
+  try{ await updateDoc(doc(db, "stls_devis", d.id), patch); Object.assign(d, patch); render(); toast("Devis " + (d.numero || "") + " : " + STATUTS_DE[st][0].toLowerCase()); }
+  catch(e){ console.error(e); msg("msgDevis", "Modification refusée (" + (e.code || "erreur") + ")"); }
+}
+async function facturerDevis(){
+  const d = S.devisEdit;
+  if(!d.clientCode) return msg("msgDevis", "Rattache d'abord le devis à un client du TMS (crée-le dans Gestion Dépôt si c'est un prospect).");
+  if(!confirm("Créer le brouillon de facture du devis " + d.numero + " (" + eur(d.totaux.ht) + " HT) ?\n\nTu pourras ajuster les lignes avant qu'un administrateur la valide.")) return;
+  const id = "DV-" + d.numero, fRef = doc(db, "stls_factures", id);
+  const f = { id, type: "FA", statut: "brouillon", source: "devis", agence: d.agence, clientCode: d.clientCode, clientNom: clientInstantane(d.clientCode).nom, bls: [], lot: "", objet: d.objet || "",
+    devis: { id: d.id, numero: d.numero, date: d.dateDevis }, lignes: d.lignes.map(l => Object.assign({}, l)), creeLe: new Date().toISOString(), creePar: qui() };
+  try{
+    const ex = await getDoc(fRef); if(ex.exists()) return msg("msgDevis", "Une facture existe déjà pour ce devis (" + (ex.data().numero || "brouillon") + ").");
+    await setDoc(fRef, f);
+    await updateDoc(doc(db, "stls_devis", d.id), { statut: "facture", factureId: id, majLe: new Date().toISOString(), majPar: qui() });
+  }catch(e){ console.error(e); return msg("msgDevis", "Création refusée (" + (e.code || "erreur") + ")" + (e.code === "permission-denied" ? " : publie les règles Firestore v40." : "")); }
+  S.devisEdit = null; S.vue = "factures"; S.fOnglet = "brouillons"; S.selFacture = id; render(); toast("Brouillon de facture créé");
+}
+function dupliquerDevis(){
+  const o = JSON.parse(JSON.stringify(S.devisEdit));
+  ["id", "numero", "creeLe", "creePar", "majLe", "majPar", "envoyeLe", "envoyePar", "accepteLe", "refuseLe", "factureId", "factureNumero", "validite", "totaux"].forEach(k => delete o[k]);
+  o.statut = "brouillon"; o.dateDevis = isoJ(new Date()); o.agence = S.agence; S.devisEdit = o; render(); toast("Copie prête : vérifie puis enregistre");
+}
+async function supprimerDevis(){
+  const d = S.devisEdit; if(!confirm("Supprimer ce devis en préparation ?")) return;
+  try{ await deleteDoc(doc(db, "stls_devis", d.id)); S.devisEdit = null; render(); toast("Devis supprimé"); } catch(e){ msg("msgDevis", "Suppression refusée (" + (e.code || "erreur") + ")"); }
 }
 
 /* ---------- enregistrement des paramètres ---------- */
@@ -628,6 +822,25 @@ $("#vue").addEventListener("click", ev => {
   if(id === "btnArticle") return enregistrerArticle();
   if(id === "btnArticleFermer"){ S.selArticle = null; return render(); }
   if(id === "btnArticleSuppr") return supprimerArticle();
+  if(id === "dNouveau"){ S.devisEdit = nouveauDevis(); render(); window.scrollTo({ top: 0, behavior: "smooth" }); return; }
+  if(t.dataset.donglet){ S.dOnglet = t.dataset.donglet; return render(); }
+  if(S.devisEdit && t.closest("#devisEditeur")){
+    if(id === "dFermer"){ S.devisEdit = null; return render(); }
+    lireDevis();
+    if(id === "dAjoutArticle"){ const c = $("#dv-article").value; if(!c) return msg("msgDevis", "Choisis un article."); ajouterArticleDevis(c); return render(); }
+    if(id === "dAjoutLibre"){ S.devisEdit.lignes.push({ designation: "", categorie: "autre", qte: 1, puHt: 0, montantHt: 0, tva: "20" }); render(); const x = document.querySelectorAll(".dl-des"); if(x.length) x[x.length - 1].focus(); return; }
+    if(t.classList.contains("dl-suppr")){ S.devisEdit.lignes.splice(+t.dataset.i, 1); return render(); }
+    if(id === "dEnregistrer") return enregistrerDevis();
+    if(id === "dFinaliser") return finaliserDevis();
+    if(id === "dPdf"){ const err = verifDevis(S.devisEdit); if(err) return msg("msgDevis", err); return pdfFacture(Object.assign({}, S.devisEdit, { type: "DE", validite: ajoutJours(S.devisEdit.dateDevis, S.devisEdit.validiteJours) })); }
+    if(id === "dAccepte") return statutDevis("accepte");
+    if(id === "dRefuse") return statutDevis("refuse");
+    if(id === "dRouvrir") return statutDevis("envoye");
+    if(id === "dFacturer") return facturerDevis();
+    if(id === "dDupliquer") return dupliquerDevis();
+    if(id === "dSupprimer") return supprimerDevis();
+    return;
+  }
   if(t.dataset.fonglet){ S.fOnglet = t.dataset.fonglet; S.selFacture = ""; return render(); }
   const fsel = S.factures.find(x => x.id === S.selFacture);
   if(id === "fFermer"){ S.selFacture = ""; return render(); }
@@ -636,25 +849,29 @@ $("#vue").addEventListener("click", ev => {
   if(fsel && id === "fSupprBrouillon") return supprimerBrouillon(fsel);
   if(fsel && id === "fAvoir") return creerAvoir(fsel);
   if(fsel && id === "fSauverAvoir") return sauverLignesAvoir(fsel);
-  if(fsel && t.classList.contains("fl-suppr")){ const L = fsel.lignes.filter((x, i) => i !== +t.dataset.i); if(!L.length) return msg("msgFacture", "Un avoir garde au moins une ligne."); fsel.lignes = L; return render(); }
+  if(fsel && t.classList.contains("fl-suppr")){ const L = fsel.lignes.filter((x, i) => i !== +t.dataset.i); if(!L.length) return msg("msgFacture", "Garde au moins une ligne."); fsel.lignes = L; return render(); }
   const tr = t.closest("tr.clic"); if(!tr) return;
   if(tr.dataset.client){ S.selClient = tr.dataset.client; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  if(tr.dataset.devis){ S.devisEdit = JSON.parse(JSON.stringify(S.devis.find(x => x.id === tr.dataset.devis))); render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
   if(tr.dataset.facture){ S.selFacture = tr.dataset.facture; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
   if(tr.dataset.article){ S.selArticle = JSON.parse(JSON.stringify(S.articles.find(x => x.code === tr.dataset.article))); render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
 });
 $("#vue").addEventListener("input", ev => {
   const t = ev.target;
+  if(t.closest && t.closest("#devisEditeur")) return lireDevis();
+  if(t.id === "dFiltre"){ S.dFiltre = t.value; const pos = t.selectionStart; render(); const f = $("#dFiltre"); f.focus(); f.setSelectionRange(pos, pos); return; }
   if(t.id === "fFiltre"){ S.fFiltre = t.value; const pos = t.selectionStart; render(); const f = $("#fFiltre"); f.focus(); f.setSelectionRange(pos, pos); return; }
   if(t.id === "filtreClients"){ S.filtre = t.value; const pos = t.selectionStart; render(); const f = $("#filtreClients"); f.focus(); f.setSelectionRange(pos, pos); return; }
   const m = t.id && t.id.match(/^n-(FA|AV|DE)-/);
   if(m){ const k = m[1], x = { prefixe: ($("#n-" + k + "-prefixe").value || "").toUpperCase(), annuel: $("#n-" + k + "-annuel").checked, chiffres: parseInt($("#n-" + k + "-chiffres").value, 10) || 5, prochain: parseInt($("#n-" + k + "-prochain").value, 10) || 1 }; $("#n-" + k + "-apercu").textContent = numeroApercuAvec(x); }
 });
 $("#vue").addEventListener("change", ev => {
+  if(ev.target.closest && ev.target.closest("#devisEditeur")){ lireDevis(); if(ev.target.id === "dv-client" || ev.target.classList.contains("dl-cat")) render(); return; }
   if(ev.target.id === "s-logoFichier") lireLogo(ev.target.files[0]);
   if(/^n-(FA|AV|DE)-annuel$/.test(ev.target.id)) ev.target.dispatchEvent(new Event("input", { bubbles: true }));
   if(ev.target.id === "ar-type"){ const c = $("#ar-compte"); if(ev.target.value === "marchandise" && [...c.options].some(o => o.value === "707")) c.value = "707"; }
 });
-$("#agence").addEventListener("change", ev => { S.agence = ev.target.value; S.selClient = ""; try{ localStorage.setItem("stls-fact-agence", S.agence); }catch(e){} ecouterAgence(); });
+$("#agence").addEventListener("change", ev => { S.agence = ev.target.value; S.selClient = ""; S.devisEdit = null; S.selFacture = ""; try{ localStorage.setItem("stls-fact-agence", S.agence); }catch(e){} ecouterAgence(); });
 
 /* ---------- connexion et données ---------- */
 function couper(){ ecoutes.forEach(u => { try{ u(); }catch(e){} }); ecoutes = []; }
@@ -669,6 +886,10 @@ function ecouterAgence(){
     S.factures = s.docs.map(d => d.data());
     const a = document.activeElement; if(!(a && a.closest && a.closest("#vue") && (a.tagName === "INPUT" || a.tagName === "TEXTAREA"))) render(); else tuiles();
   }, e => { console.error(e); if(e.code === "permission-denied") toast("Factures : accès refusé, publie les règles Firestore v39.", 7000); }));
+  ecouteAgence.push(onSnapshot(query(collection(db, "stls_devis"), where("agence", "==", S.agence)), s => {
+    S.devis = s.docs.map(d => d.data());
+    const a = document.activeElement; if(!(a && a.closest && a.closest("#vue") && (a.tagName === "INPUT" || a.tagName === "TEXTAREA"))) render(); else tuiles();
+  }, e => { console.error(e); if(e.code === "permission-denied") toast("Devis : accès refusé, publie les règles Firestore v40.", 7000); }));
   ecouteAgence.push(onSnapshot(query(collection(db, "stls_facturation_clients"), where("agence", "==", S.agence)), s => {
     S.facClients = {}; s.docs.forEach(d => { S.facClients[d.id] = d.data(); }); render();
   }, e => { console.error(e); if(e.code === "permission-denied") toast("Accès refusé : publie les règles Firestore v38.", 7000); }));
@@ -706,7 +927,7 @@ onAuthStateChanged(auth, user => {
   if(!user){ $("#login").hidden = false; $("#app").hidden = true; return; }
   $("#login").hidden = true; $("#app").hidden = false; $("#who").textContent = user.email; demarrer(user);
 });
-window.__fact = { S, render, numeroApercu, tvaDepuisSiren, fusion, totaux, echeanceDe, emettre, pdfFacture };   // tests
+window.__fact = { S, render, natureOp, devisClient, numeroApercu, tvaDepuisSiren, fusion, totaux, echeanceDe, emettre, pdfFacture };   // tests
 </script>
 </body>
 </html>
