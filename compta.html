@@ -76,6 +76,8 @@ tr.clic{cursor:pointer;} tr.clic:hover td{background:#fafaf6;}
     <button class="tuile" data-vue="registre"><span class="ic">🗂️</span><span class="tt">Archive par mois</span><span class="st">Factures fournisseurs validées, ZIP du mois</span></button>
     <button class="tuile" data-vue="fournisseurs"><span class="ic">🏭</span><span class="tt">Fournisseurs</span><span class="nb" id="nb-four"></span><span class="st">Compte 401, charge et TVA par défaut</span></button>
     <button class="tuile" data-vue="ecritures"><span class="ic">📒</span><span class="tt">Écritures d'achats</span><span class="st">Journal AC, fichier EBP Compta</span></button>
+    <button class="tuile" data-vue="banque"><span class="ic">🏦</span><span class="tt">Banque</span><span class="nb" id="nb-banque"></span><span class="st">Relevés, affectation, journal BP</span></button>
+    <button class="tuile" data-vue="reglagesBanque"><span class="ic">🔧</span><span class="tt">Réglages banque</span><span class="st">Solde de départ, salariés, règles</span></button>
     <button class="tuile" data-vue="reglages"><span class="ic">⚙️</span><span class="tt">Comptes de charges</span><span class="st">Plan des charges, TVA déductible</span></button>
   </div>
   <div id="vue"></div>
@@ -92,7 +94,7 @@ tr.clic{cursor:pointer;} tr.clic:hover td{background:#fafaf6;}
    TVA déductible), stls_achats_compteur/AC (numérotation), stls_compta_exports (trace des exports, partagée avec les ventes).
    Accès : managers et administrateurs ; export EBP et réglages : administrateur. Règles Firestore v44, Storage v5.
    ============================================================ */
-const VERSION = "1.0 (achats)";
+const VERSION = "1.1 (banque)";
 const firebaseConfig = {
   apiKey: "AIzaSyDEOdOoZyWmKZyDDe6c83TBBiMQUF5z1Qk",
   authDomain: "gestion-depot-de9a4.firebaseapp.com",
@@ -152,7 +154,7 @@ const FOURNISSEURS_DEPART = [
 const fusion = (d, v) => { const o = JSON.parse(JSON.stringify(d)); if(!v) return o; Object.keys(v).forEach(k => { o[k] = (o[k] && typeof o[k] === "object" && !Array.isArray(o[k]) && v[k] && typeof v[k] === "object" && !Array.isArray(v[k])) ? fusion(o[k], v[k]) : v[k]; }); return o; };
 
 /* ---------- état ---------- */
-const S = { me: null, compte: null, admin: false, params: fusion(DEF, null), paramsVentes: null, achats: [], fournisseurs: [], exports: [], vue: "depot", sel: "", mois: "", fFiltre: "", selFour: null, eDu: "", eAu: "", eNouv: true, traitement: null };
+const S = { me: null, compte: null, admin: false, params: fusion(DEF, null), paramsVentes: null, achats: [], fournisseurs: [], exports: [], vue: "depot", sel: "", mois: "", fFiltre: "", selFour: null, eDu: "", eAu: "", eNouv: true, traitement: null, banque: null, lignesBanque: [], reglesBanque: [], clientsTous: [], reglementsVentes: [], paramsVentes: null, selBq: "", bMois: "", bFiltre: "tout", bDu: "", bAu: "", bNouv: true };
 const fichiersLocaux = {};   // id → { url, type } pour l'aperçu des dépôts de cette session
 let ecoutes = [];
 try{ const v = localStorage.getItem("stls-compta-vue"); if(v) S.vue = v; }catch(e){}
@@ -254,10 +256,11 @@ function tuiles(){
   document.querySelectorAll("#tuiles .tuile").forEach(b => b.classList.toggle("active", b.dataset.vue === S.vue));
   const n = S.achats.filter(a => a.statut === "a_verifier").length; $("#nb-verif").textContent = n ? n + " à vérifier" : "";
   $("#nb-four").textContent = S.fournisseurs.length || "";
+  const nb = S.lignesBanque.filter(l => !l.compte).length; $("#nb-banque").textContent = nb ? nb + " à affecter" : "";
 }
 function render(){
   bandeau(); tuiles();
-  const v = { depot: vueDepot, registre: vueRegistre, fournisseurs: vueFournisseurs, ecritures: vueEcritures, reglages: vueReglages }[S.vue] || vueDepot;
+  const v = { depot: vueDepot, registre: vueRegistre, fournisseurs: vueFournisseurs, ecritures: vueEcritures, reglages: vueReglages, banque: vueBanque, reglagesBanque: vueReglagesBanque }[S.vue] || vueDepot;
   $("#vue").innerHTML = v();
   if(!S.admin) document.querySelectorAll("#vue [data-admin]").forEach(e => { e.disabled = true; });
 }
@@ -517,6 +520,219 @@ async function exporterEbp(){
   toast("Fichier EBP généré : " + E.pieces.length + " facture(s) marquée(s) exportée(s)", 4000);
 }
 
+/* ============================================================
+   C2 : relevés bancaires. Import du CSV Banque Populaire (Cyberplus : Compte;Date de comptabilisation;Date opération;Libellé;
+   Référence;Date valeur;Montant, Windows-1252), sans doublon. Chaque ligne reçoit un compte de contrepartie :
+   règles (frais bancaires, salariés, URSSAF, Klesia, DGFIP, gérant, règles mémorisées), fournisseurs (mots-clés, avec la facture
+   d'achat de même montant), clients du TMS (encaissements). Un encaissement déjà saisi comme règlement dans Facturation est
+   repéré et n'est pas réexporté. Journal de banque (BP) et fichier EBP. Données : stls_banque/{id}, stls_banque_regles/{id},
+   stls_compta/banque (compte, solde de départ, salariés). Règles Firestore v45.
+   ============================================================ */
+const BANQUE_DEF = { numeroCompte: "60421780877", compte: "5121", journal: "BP", soldeDepart: null, soldeDate: "",
+  salaries: [["KÉVIN CHEVALLAZ", "chevallaz kevin;kevin chevallaz", "42102"], ["CYRIL DIGNE", "cyril digne", "421034"], ["MATHIEU ABONNEL", "abonnel", "421037"],
+    ["KYLIAN CHEVALLAZ", "kylian chevalla", "421008"], ["MARLON ALMECIJA", "almecija", "421036"], ["GÉRARD LOUIS", "louis gerard", ""], ["NICKHOLA LOPES", "lopes nickhol", ""]].map(([nom, mots, compte]) => ({ nom, mots, compte })) };
+// règles intégrées, dans l'ordre (la première qui correspond l'emporte) ; sens : "D" décaissement, "E" encaissement, "" les deux
+const REGLES_BASE = [
+  { mots: "frais sct inst|fr/vir internet|abonnement cyberplus|cotis frequence pro|pret frais", compte: "6278", lib: "Frais bancaires", sens: "D" },
+  { mots: "urssaf&937000002045045", compte: "6451", lib: "URSSAF (cotisations)", sens: "D" },
+  { mots: "urssaf&937000002044955", compte: "64581", lib: "URSSAF (cotisations 2)", sens: "D" },
+  { mots: "klesia&retraite", compte: "4373", lib: "Klesia retraite", sens: "D" },
+  { mots: "klesia&prev", compte: "4374", lib: "Klesia prévoyance", sens: "D" },
+  { mots: "dgfip&pas-dsn|impot-pas", compte: "4421", lib: "Prélèvement à la source (DGFIP)", sens: "D" },
+  { mots: "dgfip&3310ca3|tva-&dgfip", compte: "445511", lib: "TVA à décaisser (DGFIP)", sens: "D" },
+  { mots: "m chevallaz ou mme|chevallaz stephane", compte: "455", lib: "Compte courant du gérant", sens: "" },
+  { mots: "realisat pret", compte: "164", lib: "Emprunt (déblocage)", sens: "E" },
+  { mots: "rel.total|intermarche|super u|stemax", compte: "401001", lib: "Carburant (CB)", sens: "D" },
+  { mots: "escota&cb****", compte: "40103", lib: "Péages ESCOTA (CB)", sens: "D" },
+  { mots: "escota-autorou|prlv sepa escota", compte: "401076", lib: "ESCOTA (prélèvement)", sens: "D" }
+];
+const COMPTES_SPECIAUX = [["455", "Compte courant du gérant"], ["421", "Rémunérations dues (salarié à préciser)"], ["431", "URSSAF"], ["6451", "Cotisations URSSAF"], ["64581", "Cotisations URSSAF (2)"],
+  ["4373", "Retraite Klesia"], ["4374", "Prévoyance Klesia"], ["4421", "Prélèvement à la source"], ["445511", "TVA à décaisser"], ["44567", "Crédit de TVA"], ["164", "Emprunts"], ["6611", "Intérêts des emprunts"],
+  ["6278", "Frais bancaires"], ["635", "Impôts et taxes"], ["2711", "Titres immobilisés (parts sociales)"], ["275", "Dépôts et cautionnements"], ["58", "Virements internes"], ["4011", "Fournisseurs divers (CB)"], ["4111", "Clients divers"]];
+const motsOk = (texte, regle) => String(regle || "").split("|").map(x => x.trim()).filter(Boolean).some(alt => alt.split("&").every(m => texte.includes(norm(m).trim())));
+const decoder = b => { try{ return new TextDecoder("utf-8", { fatal: true }).decode(b); }catch(e){ return new TextDecoder("windows-1252").decode(b); } };
+const dateFr = s => { const m = String(s || "").trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? m[3] + "-" + m[2] + "-" + m[1] : ""; };
+function lireReleve(texte){
+  const lignes = texte.replace(/\r/g, "").split("\n").filter(l => l.trim()), sep = (lignes[0] || "").split(";").length >= (lignes[0] || "").split(",").length ? ";" : ",";
+  const cols = (lignes[0] || "").split(sep).map(c => norm(c).trim()), ix = k => cols.findIndex(c => c.includes(k));
+  const iC = ix("compte"), iDc = ix("comptabilisation"), iDo = ix("date op"), iL = ix("libelle"), iR = ix("reference"), iV = ix("valeur"), iM = ix("montant"), iDeb = ix("debit"), iCre = ix("credit");
+  if(iL < 0 || (iM < 0 && iDeb < 0)) throw new Error("colonnes Libellé et Montant introuvables");
+  return lignes.slice(1).map(l => {
+    const c = l.split(sep), m = iM >= 0 ? montant(c[iM] || "") : r2((montant(c[iCre] || "") || 0) - Math.abs(montant(c[iDeb] || "") || 0));
+    return { numeroCompte: (c[iC] || "").trim(), dateCompta: dateFr(c[iDc]) || dateFr(c[iDo]), dateOp: dateFr(c[iDo]) || dateFr(c[iDc]), dateValeur: dateFr(c[iV]), libelle: (c[iL] || "").trim().replace(/\s+/g, " "), reference: (c[iR] || "").trim(), montant: m };
+  }).filter(x => x.dateCompta && x.montant != null && !isNaN(x.montant) && x.libelle);
+}
+async function idLigne(x, rang){ const h = await crypto.subtle.digest("SHA-1", new TextEncoder().encode([x.numeroCompte, x.dateCompta, x.dateOp, x.reference, x.montant, x.libelle, rang].join("|"))); return "BQ-" + Array.from(new Uint8Array(h).slice(0, 10), b => b.toString(16).padStart(2, "0")).join(""); }
+// proposition de compte pour une ligne
+function proposer(x){
+  const t = norm(x.libelle), sens = x.montant < 0 ? "D" : "E", clientsPref = (S.paramsVentes && S.paramsVentes.prefixeClient) || "411";
+  for(const r of S.reglesBanque.slice().sort((a, b) => (b.mots || "").length - (a.mots || "").length)) if((!r.sens || r.sens === sens) && motsOk(t, r.mots)) return { compte: r.compte, intitule: r.lib || r.compte, source: "regle", regle: r.mots };
+  for(const s of S.banque.salaries) if(sens === "D" && motsOk(t, s.mots.replace(/;/g, "|"))) return s.compte ? { compte: s.compte, intitule: s.nom, source: "salarie" } : { compte: "", intitule: s.nom, source: "salarie", aide: "Salarié " + s.nom + " sans compte 421 : complète-le dans Réglages banque." };
+  for(const r of REGLES_BASE) if((!r.sens || r.sens === sens) && motsOk(t, r.mots)) return { compte: r.compte, intitule: r.lib, source: "base" };
+  if(sens === "D"){
+    let best = null, lg = 0;
+    S.fournisseurs.forEach(f => { [f.nom].concat(String(f.motsCles || "").split(";")).map(k => norm(k).trim()).filter(k => k.length >= 3).forEach(k => { if(t.includes(k) && k.length > lg){ best = f; lg = k.length; } }); });
+    if(best){
+      const achat = S.achats.find(a => a.statut === "valide" && !a.avoir && a.fournisseurCode === best.code && Math.abs(a.ttc - Math.abs(x.montant)) < 0.01 && !S.lignesBanque.some(l => l.achatId === a.id && l.id !== x.id));
+      return { compte: best.compte, intitule: best.nom, source: "fournisseur", achatId: achat ? achat.id : "" };
+    }
+    if(/cb\*{4}/.test(t)) return { compte: S.params.compteFournisseursDivers || "4011", intitule: "Fournisseurs divers (CB)", source: "base" };
+  } else {
+    let best = null, lg = 0;
+    S.clientsTous.forEach(c => { const k = norm(c.nom).replace(/^(sas|sarl|eurl|sa|sci|ei)\s+/, "").trim(); if(k.length >= 4 && t.includes(k) && k.length > lg){ best = c; lg = k.length; } });
+    if(best){
+      const rg = S.reglementsVentes.find(r => r.statut === "valide" && r.clientCode === best.code && Math.abs(r.montant - x.montant) < 0.01 && Math.abs(new Date(r.date) - new Date(x.dateCompta)) <= 7 * 864e5 && !S.lignesBanque.some(l => l.reglementId === r.id && l.id !== x.id));
+      return { compte: clientsPref + best.code, intitule: best.nom, source: "client", reglementId: rg ? rg.id : "" };
+    }
+  }
+  return { compte: "", intitule: "", source: "" };
+}
+async function importerReleve(file){
+  let lignes; try{ lignes = lireReleve(decoder(await file.arrayBuffer())); }catch(e){ return toast("Relevé illisible : " + e.message, 6000); }
+  if(!lignes.length) return toast("Aucune opération trouvée dans ce fichier.");
+  const vus = {}, importId = "IMP-" + Date.now().toString(36), connus = new Set(S.lignesBanque.map(l => l.id)); let n = 0, dbl = 0, auto = 0;
+  for(const x of lignes){
+    const cle = [x.dateCompta, x.reference, x.montant, x.libelle].join("|"); vus[cle] = (vus[cle] || 0) + 1;
+    const id = await idLigne(x, vus[cle]);
+    if(connus.has(id)){ dbl++; continue; }
+    const o = Object.assign({ id }, x, { importId, importLe: new Date().toISOString(), importPar: qui() }), p = proposer(o);
+    o.compte = p.compte; o.intitule = p.intitule; o.source = p.source; o.achatId = p.achatId || ""; o.reglementId = p.reglementId || ""; o.aide = p.aide || ""; o.statut = p.compte ? "auto" : "a_affecter";
+    if(p.compte) auto++;
+    try{ await setDoc(doc(db, "stls_banque", id), o); connus.add(id); n++; }catch(e){ console.error(e); return toast("Import interrompu (" + (e.code || "erreur") + ")" + (e.code === "permission-denied" ? " : publie les règles Firestore v45." : ""), 7000); }
+  }
+  S.bMois = ""; render(); toast(n + " opération(s) importée(s), " + auto + " affectée(s) automatiquement" + (dbl ? ", " + dbl + " déjà connue(s)" : "") + ".", 6000);
+}
+function solde(jusqua){
+  const b = S.banque; if(b.soldeDepart == null || !b.soldeDate) return null;
+  return r2(b.soldeDepart + S.lignesBanque.filter(l => l.dateCompta > b.soldeDate && (!jusqua || l.dateCompta <= jusqua)).reduce((s, l) => s + l.montant, 0));
+}
+const libCompteBanque = co => { if(!co) return ""; const f = S.fournisseurs.find(x => x.compte === co); if(f) return f.nom; const s = S.banque.salaries.find(x => x.compte === co); if(s) return s.nom;
+  const p = (S.paramsVentes && S.paramsVentes.prefixeClient) || "411", c = S.clientsTous.find(x => p + x.code === co); if(c) return c.nom; const sp = COMPTES_SPECIAUX.find(x => x[0] === co); if(sp) return sp[1]; return libCharge(co).replace(/^\d+ – /, ""); };
+function vueBanque(){
+  const L = S.lignesBanque, mois = [...new Set(L.map(l => l.dateCompta.slice(0, 7)))].sort().reverse();
+  if(S.bMois && !mois.includes(S.bMois)) S.bMois = ""; const m = S.bMois || mois[0] || "";
+  const f = S.bFiltre || "tout", aAff = L.filter(l => !l.compte).length;
+  const V = L.filter(l => (f === "affecter" || l.dateCompta.slice(0, 7) === m) && (f === "tout" || (f === "affecter" && !l.compte) || (f === "auto" && l.statut === "auto") || (f === "entrees" && l.montant > 0) || (f === "sorties" && l.montant < 0))).sort((a, b) => (b.dateCompta + b.id).localeCompare(a.dateCompta + a.id));
+  const E = r2(L.filter(l => l.dateCompta.slice(0, 7) === m && l.montant > 0).reduce((s, l) => s + l.montant, 0)), D = r2(L.filter(l => l.dateCompta.slice(0, 7) === m && l.montant < 0).reduce((s, l) => s + l.montant, 0));
+  const sel = L.find(l => l.id === S.selBq), sd = solde(), badge = l => !l.compte ? '<span class="badge b-warn">à affecter</span>' : l.statut === "auto" ? '<span class="badge b-off" title="Affectée automatiquement : vérifie">auto</span>' : '<span class="badge b-ok">affectée</span>';
+  const bt = (k, lib) => '<button class="btn' + (f === k ? " primary" : "") + '" data-bfiltre="' + k + '">' + lib + '</button>';
+  return (sel ? ficheLigne(sel) : "") + '<div class="card"><h2>🏦 Banque – compte ' + esc(S.banque.numeroCompte) + '</h2>' +
+    '<div class="row" style="margin-bottom:10px;"><label class="btn primary" style="cursor:pointer;">⬆ Importer un relevé (CSV)<input type="file" id="releve" accept=".csv,text/csv" hidden></label>' +
+    '<span class="hint" style="margin:0;">Cyberplus › Comptes › Télécharger les opérations (format CSV). Tu peux réimporter une période : les opérations déjà connues sont ignorées.</span></div>' +
+    '<div class="grid" style="margin-bottom:10px;">' +
+    '<div class="tuile" style="cursor:default;"><span class="tt">' + (sd == null ? "Solde : à régler" : eur(sd)) + '</span><span class="st">' + (sd == null ? "Indique le solde de départ dans Réglages banque" : "Solde calculé au " + frDate((L.map(l => l.dateCompta).sort().pop()) || S.banque.soldeDate)) + '</span></div>' +
+    '<div class="tuile" style="cursor:default;"><span class="tt">' + aAff + ' à affecter</span><span class="st">' + L.filter(l => l.statut === "auto").length + ' affectée(s) automatiquement, à vérifier</span></div></div>' +
+    '<div class="row" style="margin-bottom:8px;">' + mois.map(x => '<button class="btn' + (x === m ? " primary" : "") + '" data-bmois="' + x + '">' + esc(nomMois(x)) + '</button>').join("") + '</div>' +
+    (m ? '<div class="row" style="margin-bottom:8px;">' + bt("tout", "Tout") + bt("affecter", "À affecter (tous les mois)") + bt("auto", "Automatiques") + bt("entrees", "Encaissements") + bt("sorties", "Décaissements") +
+      '<span class="hint" style="margin:0;">' + esc(nomMois(m)) + ' : encaissé ' + eur(E) + ' · décaissé ' + eur(-D) + '</span></div>' : "") +
+    '<div style="overflow-x:auto;"><table><thead><tr><th>Date</th><th>Libellé</th><th style="text-align:right;">Montant</th><th>Compte</th><th></th></tr></thead><tbody>' +
+    V.map(l => '<tr class="clic" data-bq="' + esc(l.id) + '"' + (l.id === S.selBq ? ' style="background:var(--accent-light);"' : "") + '><td>' + esc(frDate(l.dateCompta)) + '</td><td style="max-width:460px;">' + esc(l.libelle) + '</td>' +
+      '<td style="text-align:right;white-space:nowrap;color:' + (l.montant < 0 ? "#8a2c0d" : "#0f6e56") + ';"><b>' + eur(l.montant) + '</b></td><td>' + (l.compte ? esc(l.compte) + '<br><span class="hint" style="margin:0;">' + esc(l.intitule || libCompteBanque(l.compte)) + '</span>' : "") +
+      (l.achatId ? '<br><span class="badge b-ok">facture ' + esc((S.achats.find(a => a.id === l.achatId) || {}).piece || "") + '</span>' : "") + (l.reglementId ? '<br><span class="badge b-ok">règlement Facturation</span>' : "") + '</td><td>' + badge(l) + '</td></tr>').join("") +
+    (V.length ? "" : '<tr><td colspan="5" class="hint">' + (L.length ? "Rien ici." : "Importe ton premier relevé.") + '</td></tr>') + '</tbody></table></div></div>' + exportBanqueHtml();
+}
+function optionsComptes(co){
+  const p = (S.paramsVentes && S.paramsVentes.prefixeClient) || "411", g = (titre, l) => l.length ? '<optgroup label="' + esc(titre) + '">' + l.map(([c, lib]) => '<option value="' + esc(c) + '"' + (c === co ? " selected" : "") + '>' + esc(c + " – " + lib) + '</option>').join("") + '</optgroup>' : "";
+  return '<option value="">Choisir…</option>' + g("Comptes courants", COMPTES_SPECIAUX) + g("Salariés", S.banque.salaries.filter(s => s.compte).map(s => [s.compte, s.nom])) +
+    g("Fournisseurs", S.fournisseurs.slice().sort((a, b) => a.nom.localeCompare(b.nom, "fr")).map(f => [f.compte, f.nom])) + g("Clients", S.clientsTous.slice().sort((a, b) => a.nom.localeCompare(b.nom, "fr")).map(c => [p + c.code, c.nom])) +
+    g("Charges", S.params.comptesCharges.map(c => [c.compte, c.libelle]));
+}
+function ficheLigne(l){
+  const p = proposer(l), candidats = l.montant < 0 ? S.achats.filter(a => a.statut === "valide" && Math.abs(a.ttc - Math.abs(l.montant)) < 0.01 && (!S.lignesBanque.some(x => x.achatId === a.id) || a.id === l.achatId)) : [];
+  const motCle = norm(l.libelle).replace(/\d{5,}|\d{2}\/\d{2}\/\d{2,4}|[0-9,.]+eur.*$/g, " ").replace(/^(prlv sepa|vir inst|vir|\d{6} cb\*{4}\d{4})\s+/, "").split(/\s+/).filter(w => w.length >= 3).slice(0, 2).join(" ");
+  return '<div class="card" id="bqEditeur" style="border:2px solid var(--accent);"><h2>' + esc(frDate(l.dateCompta)) + ' · ' + eur(l.montant) + '</h2><p class="hint">' + esc(l.libelle) + (l.reference ? ' · réf. ' + esc(l.reference) : "") + '</p>' +
+    (l.aide ? '<div class="alerte">' + esc(l.aide) + '</div>' : "") +
+    '<div class="grid"><div class="field" style="grid-column:1/-1;"><label for="b-compte">Compte de contrepartie</label><select id="b-compte">' + optionsComptes(l.compte) + '</select></div>' +
+    '<div class="field"><label for="b-libre">… ou un autre compte</label><input id="b-libre" placeholder="ex. 6257" value=""></div>' +
+    '<div class="field"><label for="b-regle">Mémoriser pour les prochaines fois : libellé contenant</label><input id="b-regle" value="' + esc(l.statut === "a_affecter" ? motCle : "") + '" placeholder="laisser vide pour ne rien mémoriser"></div></div>' +
+    (candidats.length ? '<h3>Facture fournisseur réglée par cette opération</h3><select id="b-achat" style="padding:8px;border:1px solid var(--line-strong);border-radius:9px;"><option value="">Aucune</option>' + candidats.map(a => '<option value="' + esc(a.id) + '"' + (a.id === l.achatId ? " selected" : "") + '>' + esc(a.piece + " – " + a.fournisseurNom + " " + a.numero + " (" + eur(a.ttc) + ")") + '</option>').join("") + '</select>' : "") +
+    (l.reglementId ? '<p class="hint" style="margin-top:8px;">Cet encaissement correspond à un règlement déjà saisi dans Facturation : il n\'est pas réexporté dans le journal de banque (Facturation s\'en charge).</p>' : "") +
+    (p.compte && p.compte !== l.compte ? '<p class="hint">Proposition actuelle des règles : ' + esc(p.compte + " – " + (p.intitule || "")) + '</p>' : "") +
+    '<div class="row" style="margin-top:12px;"><button class="btn primary" id="bValider">Valider l\'affectation</button><button class="btn" id="bFermer">Fermer</button></div><div class="msg" id="msgBq"></div></div>';
+}
+async function validerLigne(){
+  const l = S.lignesBanque.find(x => x.id === S.selBq); if(!l) return;
+  const libre = $("#b-libre").value.trim().toUpperCase(), co = libre || $("#b-compte").value, motCle = norm($("#b-regle").value).trim();
+  if(!co) return msg("msgBq", "Choisis un compte.");
+  if(!/^[1-7][0-9A-Z]{1,14}$/.test(co)) return msg("msgBq", "Compte invalide.");
+  const patch = { compte: co, intitule: libCompteBanque(co), statut: "affecte", source: l.source === "regle" || l.source === "base" ? l.source : "manuel", achatId: ($("#b-achat") || {}).value || "", aide: "", majLe: new Date().toISOString(), majPar: qui() };
+  try{
+    await updateDoc(doc(db, "stls_banque", l.id), patch); Object.assign(l, patch);
+    if(motCle.length >= 3){
+      const r = { id: "R-" + Date.now().toString(36), mots: motCle, compte: co, lib: patch.intitule, sens: l.montant < 0 ? "D" : "E", creeLe: new Date().toISOString(), creePar: qui() };
+      await setDoc(doc(db, "stls_banque_regles", r.id), r); S.reglesBanque.push(r);
+      let n = 0; for(const x of S.lignesBanque.filter(x => x.statut === "a_affecter" && x.id !== l.id)){ const pp = proposer(x); if(pp.compte){ const pa = { compte: pp.compte, intitule: pp.intitule, source: pp.source, statut: "auto", achatId: pp.achatId || "", reglementId: pp.reglementId || "", aide: "" }; await updateDoc(doc(db, "stls_banque", x.id), pa); Object.assign(x, pa); n++; } }
+      toast("Règle mémorisée" + (n ? " : " + n + " autre(s) opération(s) affectée(s)" : ""), 4000);
+    }
+    const suiv = S.lignesBanque.filter(x => !x.compte).sort((a, b) => b.dateCompta.localeCompare(a.dateCompta))[0]; S.selBq = suiv ? suiv.id : ""; render();
+  }catch(e){ console.error(e); msg("msgBq", "Enregistrement refusé (" + (e.code || "erreur") + ")" + (e.code === "permission-denied" ? " : publie les règles Firestore v45." : "")); }
+}
+async function reaffecterTout(){
+  let n = 0; for(const x of S.lignesBanque.filter(x => x.statut !== "affecte")){ const p = proposer(x); if(p.compte && (p.compte !== x.compte || (p.achatId || "") !== (x.achatId || "") || (p.reglementId || "") !== (x.reglementId || ""))){ const pa = { compte: p.compte, intitule: p.intitule, source: p.source, statut: "auto", achatId: p.achatId || "", reglementId: p.reglementId || "", aide: p.aide || "" }; try{ await updateDoc(doc(db, "stls_banque", x.id), pa); Object.assign(x, pa); n++; }catch(e){ console.error(e); break; } } }
+  render(); toast(n + " opération(s) réaffectée(s) selon les règles actuelles");
+}
+/* journal de banque */
+function ecrituresBanque(du, au, nouvelles){
+  const b = S.banque, deja = piecesExportees(), L = [], pieces = [], manquants = [];
+  S.lignesBanque.filter(l => l.dateCompta >= du && l.dateCompta <= au && !l.reglementId && !(nouvelles && deja.has("BQ:" + l.id))).sort((a, c) => (a.dateCompta + a.id).localeCompare(c.dateCompta + c.id)).forEach(l => {
+    if(!l.compte){ manquants.push(l); return; }
+    const m = Math.abs(l.montant), base = { journal: b.journal, date: l.dateCompta, piece: (l.reference || l.id.slice(3, 11)).slice(0, 12), numero: (l.reference || "").slice(0, 20), libelle: l.libelle.slice(0, 60) };
+    L.push(Object.assign({}, base, { compte: b.compte, intitule: "Banque", debit: l.montant > 0 ? m : 0, credit: l.montant < 0 ? m : 0 }));
+    L.push(Object.assign({}, base, { compte: l.compte, intitule: l.intitule || libCompteBanque(l.compte), debit: l.montant < 0 ? m : 0, credit: l.montant > 0 ? m : 0 }));
+    pieces.push({ cle: "BQ:" + l.id, montant: l.montant });
+  });
+  return { lignes: L, pieces, manquants, exclus: S.lignesBanque.filter(l => l.dateCompta >= du && l.dateCompta <= au && l.reglementId).length };
+}
+function exportBanqueHtml(){
+  if(!S.bDu){ const d = new Date(); S.bDu = isoJ(new Date(d.getFullYear(), d.getMonth() - 1, 1)); S.bAu = isoJ(new Date(d.getFullYear(), d.getMonth(), 0)); }
+  const E = ecrituresBanque(S.bDu, S.bAu, S.bNouv !== false);
+  return '<div class="card"><h2>📒 Journal de banque (' + esc(S.banque.journal) + ') et fichier EBP</h2>' +
+    '<div class="row"><div class="field"><label for="b-du">Du</label><input id="b-du" type="date" value="' + esc(S.bDu) + '"></div><div class="field"><label for="b-au">Au</label><input id="b-au" type="date" value="' + esc(S.bAu) + '"></div>' +
+    '<label style="display:flex;gap:6px;align-items:center;margin-top:20px;font-size:14px;"><input type="checkbox" id="b-nouv" style="width:18px;height:18px;"' + (S.bNouv !== false ? " checked" : "") + '> Seulement ce qui n\'a pas encore été exporté</label></div>' +
+    (E.manquants.length ? '<div class="alerte">' + E.manquants.length + ' opération(s) sans compte sur la période : elles restent hors du fichier et partiront au prochain export, une fois affectées.</div>' : "") +
+    (E.exclus ? '<p class="hint">' + E.exclus + ' encaissement(s) déjà saisi(s) comme règlement dans Facturation : exportés par Facturation, pas ici.</p>' : "") +
+    '<div class="row" style="margin-top:8px;"><button class="btn primary" id="bEbp"' + (E.lignes.length && S.admin ? "" : " disabled") + '>⬇ Fichier EBP (journal ' + esc(S.banque.journal) + ')</button><button class="btn" id="bReaffecter">↻ Réappliquer les règles</button>' +
+    '<span class="hint" style="margin:0;">' + E.pieces.length + ' opération(s), ' + E.lignes.length + ' ligne(s)</span></div><div class="msg" id="msgBqExp"></div></div>';
+}
+async function exporterBanque(){
+  const E = ecrituresBanque(S.bDu, S.bAu, S.bNouv !== false); if(!E.lignes.length) return;
+  if(!confirm("Générer le fichier EBP du journal " + S.banque.journal + " : " + E.pieces.length + " opération(s) ?" + (E.manquants.length ? "\n\n" + E.manquants.length + " opération(s) sans compte restent hors du fichier." : "") + "\n\nElles seront marquées « exportées ».")) return;
+  const lignes = ["Code journal;Date;Numero de compte;Intitule du compte;piece;date de piece;numero de piece;debit;credit;libelle"], m = n => n ? r2(n).toFixed(2).replace(".", ",") : "";
+  E.lignes.forEach(l => { const d = String(l.date).replace(/-/g, ""); lignes.push([l.journal, d, l.compte, l.intitule, l.piece, d, l.numero, m(l.debit), m(l.credit), l.libelle].map(csvE).join(";")); });
+  const id = "EX-BQ-" + Date.now().toString(36);
+  try{ await setDoc(doc(db, "stls_compta_exports", id), { id, du: S.bDu, au: S.bAu, agence: "banque", journaux: [S.banque.journal], pieces: E.pieces.map(p => p.cle), nbLignes: E.lignes.length, le: new Date().toISOString(), par: qui() }); }
+  catch(e){ console.error(e); return msg("msgBqExp", "Export refusé, rien n'a été marqué (" + (e.code || "erreur") + ")"); }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + lignes.join("\r\n")], { type: "text/csv;charset=utf-8" })); a.download = "import_ebp_banque_" + S.bDu + "_" + S.bAu + ".csv"; document.body.appendChild(a); a.click(); a.remove();
+  toast("Fichier EBP de banque généré", 4000);
+}
+/* réglages banque */
+function vueReglagesBanque(){
+  const b = S.banque;
+  return '<div class="card"><h2>⚙️ Réglages de la banque</h2><div class="grid">' +
+    '<div class="field"><label for="rb-num">N° de compte bancaire</label><input id="rb-num" value="' + esc(b.numeroCompte) + '" data-admin></div>' +
+    '<div class="field"><label for="rb-compte">Compte comptable</label><input id="rb-compte" value="' + esc(b.compte) + '" data-admin></div>' +
+    '<div class="field"><label for="rb-journal">Journal</label><input id="rb-journal" value="' + esc(b.journal) + '" data-admin></div>' +
+    '<div class="field"><label for="rb-sdate">Solde connu au (date)</label><input id="rb-sdate" type="date" value="' + esc(b.soldeDate) + '" data-admin></div>' +
+    '<div class="field"><label for="rb-solde">Montant de ce solde (€)</label><input id="rb-solde" inputmode="decimal" value="' + esc(b.soldeDepart == null ? "" : fr(b.soldeDepart)) + '" data-admin><div class="hint" style="margin:3px 0 0;">Le solde du relevé à cette date, opérations de ce jour comprises.</div></div></div>' +
+    '<h3>Salariés (virements de salaire, remboursements de frais)</h3><table><thead><tr><th>Nom</th><th>Mots dans le libellé (séparés par ;)</th><th style="width:130px;">Compte 421…</th></tr></thead><tbody>' +
+    b.salaries.concat([{ nom: "", mots: "", compte: "" }]).map(s => '<tr><td><input class="rs-nom" value="' + esc(s.nom) + '" style="width:100%;padding:6px;border:1px solid var(--line-strong);border-radius:7px;" data-admin></td><td><input class="rs-mots" value="' + esc(s.mots) + '" style="width:100%;padding:6px;border:1px solid var(--line-strong);border-radius:7px;" data-admin></td><td><input class="rs-compte" value="' + esc(s.compte) + '" style="width:120px;padding:6px;border:1px solid var(--line-strong);border-radius:7px;" data-admin></td></tr>').join("") +
+    '</tbody></table><div class="row" style="margin-top:12px;"><button class="btn primary" id="rbEnregistrer" data-admin>Enregistrer</button></div><div class="msg" id="msgRb"></div></div>' +
+    '<div class="card"><h2>Règles mémorisées</h2><p class="hint">Créées depuis une opération (« Mémoriser pour les prochaines fois »). Elles passent avant les règles intégrées.</p><table><thead><tr><th>Libellé contenant</th><th>Sens</th><th>Compte</th><th></th></tr></thead><tbody>' +
+    S.reglesBanque.map(r => '<tr><td>' + esc(r.mots) + '</td><td>' + (r.sens === "D" ? "décaissement" : r.sens === "E" ? "encaissement" : "les deux") + '</td><td>' + esc(r.compte + " – " + (r.lib || "")) + '</td><td><button class="btn danger" data-suppr-regle="' + esc(r.id) + '" style="padding:3px 8px;">✕</button></td></tr>').join("") +
+    (S.reglesBanque.length ? "" : '<tr><td colspan="4" class="hint">Aucune règle mémorisée.</td></tr>') + '</tbody></table>' +
+    '<h3>Règles intégrées</h3><table><tbody>' + REGLES_BASE.map(r => '<tr><td class="hint">' + esc(r.mots.replace(/\|/g, " ou ").replace(/&/g, " + ")) + '</td><td>' + esc(r.compte + " – " + r.lib) + '</td></tr>').join("") + '</tbody></table></div>';
+}
+async function enregistrerReglagesBanque(){
+  const v = id => (($("#" + id) || {}).value || "").trim(), s = v("rb-solde"), b = { numeroCompte: v("rb-num"), compte: v("rb-compte") || "5121", journal: v("rb-journal").toUpperCase() || "BP", soldeDate: v("rb-sdate"), soldeDepart: s === "" ? null : r2(num(s)), salaries: [] };
+  if(s !== "" && isNaN(num(s))) return msg("msgRb", "Solde invalide."); if(s !== "" && !b.soldeDate) return msg("msgRb", "Indique la date du solde.");
+  if(!/^5\d{1,9}$/.test(b.compte)) return msg("msgRb", "Compte de banque invalide (512…).");
+  const ns = [...document.querySelectorAll(".rs-nom")], ms = [...document.querySelectorAll(".rs-mots")], cs = [...document.querySelectorAll(".rs-compte")];
+  for(let i = 0; i < ns.length; i++){ const nom = ns[i].value.trim(), mots = ms[i].value.trim().toLowerCase(), co = cs[i].value.trim(); if(!nom && !mots) continue; if(!mots) return msg("msgRb", "Mots manquants pour " + nom + "."); if(co && !/^42\d{1,8}$/.test(co)) return msg("msgRb", "Compte de " + nom + " invalide (421…)."); b.salaries.push({ nom: nom || mots, mots, compte: co }); }
+  b.majLe = new Date().toISOString(); b.majPar = qui();
+  try{ await setDoc(doc(db, "stls_compta", "banque"), b); S.banque = Object.assign(JSON.parse(JSON.stringify(BANQUE_DEF)), b); render(); msg("msgRb", "✓ Enregistré.", true); }
+  catch(e){ console.error(e); msg("msgRb", "Enregistrement refusé (" + (e.code || "erreur") + ")"); }
+}
+
 /* ---------- événements ---------- */
 $("#tuiles").addEventListener("click", ev => { const b = ev.target.closest(".tuile"); if(!b) return; S.vue = b.dataset.vue; S.sel = ""; try{ localStorage.setItem("stls-compta-vue", S.vue); }catch(e){} render(); });
 $("#vue").addEventListener("click", async ev => {
@@ -542,7 +758,16 @@ $("#vue").addEventListener("click", async ev => {
   if(id === "fDepart") return chargerDepart();
   if(id === "pEnregistrer") return enregistrerReglages();
   if(id === "eEbp") return exporterEbp();
+  if(id === "bValider") return validerLigne();
+  if(id === "bFermer"){ S.selBq = ""; return render(); }
+  if(id === "bEbp") return exporterBanque();
+  if(id === "bReaffecter") return reaffecterTout();
+  if(id === "rbEnregistrer") return enregistrerReglagesBanque();
+  if(t.dataset.supprRegle){ if(!confirm("Supprimer cette règle ?")) return; try{ await deleteDoc(doc(db, "stls_banque_regles", t.dataset.supprRegle)); S.reglesBanque = S.reglesBanque.filter(r => r.id !== t.dataset.supprRegle); render(); }catch(e){ toast("Suppression refusée (" + (e.code || "erreur") + ")"); } return; }
+  if(t.dataset.bmois){ S.bMois = t.dataset.bmois; S.selBq = ""; return render(); }
+  if(t.dataset.bfiltre){ S.bFiltre = t.dataset.bfiltre; return render(); }
   const tr = t.closest("tr.clic"); if(!tr) return;
+  if(tr.dataset.bq){ S.selBq = tr.dataset.bq; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
   if(tr.dataset.achat){ S.sel = tr.dataset.achat; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
   if(tr.dataset.four){ S.selFour = JSON.parse(JSON.stringify(S.fournisseurs.find(x => x.code === tr.dataset.four))); render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
 });
@@ -554,6 +779,9 @@ $("#vue").addEventListener("input", ev => {
 $("#vue").addEventListener("change", ev => {
   const t = ev.target;
   if(t.id === "fichiers"){ deposer(t.files); t.value = ""; return; }
+  if(t.id === "releve"){ if(t.files[0]) importerReleve(t.files[0]); t.value = ""; return; }
+  if(t.id === "b-du" || t.id === "b-au"){ if(/^\d{4}-\d{2}-\d{2}$/.test(t.value)){ S[t.id === "b-du" ? "bDu" : "bAu"] = t.value; render(); } return; }
+  if(t.id === "b-nouv"){ S.bNouv = t.checked; return render(); }
   if(t.id === "a-four"){ const o = lireFiche(); const f = four(t.value); if(o && f){ o.lignes.forEach(l => { if(!l.compte) l.compte = f.compteCharge || ""; }); o.mode = f.mode || o.mode; } if(o){ const i = S.achats.findIndex(x => x.id === o.id); S.achats[i] = Object.assign({}, S.achats[i], o); render(); } return; }
   if(t.classList && t.classList.contains("al-taux")) return majTotaux();
   if(t.id === "e-du" || t.id === "e-au"){ if(/^\d{4}-\d{2}-\d{2}$/.test(t.value)){ S[t.id === "e-du" ? "eDu" : "eAu"] = t.value; render(); } return; }
@@ -575,7 +803,16 @@ async function demarrer(user){
   ecoutes.push(onSnapshot(doc(db, "stls_compta", "parametres"), s => { S.params = fusion(DEF, s.exists() ? s.data() : null); rafraichir(); }, erreur("Réglages")));
   ecoutes.push(onSnapshot(collection(db, "stls_achats"), s => { S.achats = s.docs.map(d => d.data()); rafraichir(); }, erreur("Factures fournisseurs")));
   ecoutes.push(onSnapshot(collection(db, "stls_fournisseurs"), s => { S.fournisseurs = s.docs.map(d => d.data()); rafraichir(); }, erreur("Fournisseurs")));
-  ecoutes.push(onSnapshot(query(collection(db, "stls_compta_exports"), where("agence", "==", "achats")), s => { S.exports = s.docs.map(d => d.data()); rafraichir(); }, e => console.error(e)));
+  ecoutes.push(onSnapshot(query(collection(db, "stls_compta_exports"), where("agence", "in", ["achats", "banque"])), s => { S.exports = s.docs.map(d => d.data()); rafraichir(); }, e => console.error(e)));
+  S.banque = JSON.parse(JSON.stringify(BANQUE_DEF));
+  ecoutes.push(onSnapshot(doc(db, "stls_compta", "banque"), s => { S.banque = Object.assign(JSON.parse(JSON.stringify(BANQUE_DEF)), s.exists() ? s.data() : {}); rafraichir(); }, erreur("Réglages banque")));
+  ecoutes.push(onSnapshot(collection(db, "stls_banque"), s => { S.lignesBanque = s.docs.map(d => d.data()); rafraichir(); }, erreur("Banque")));
+  ecoutes.push(onSnapshot(collection(db, "stls_banque_regles"), s => { S.reglesBanque = s.docs.map(d => d.data()); rafraichir(); }, erreur("Règles bancaires")));
+  ecoutes.push(onSnapshot(collection(db, "stls_reglements"), s => { S.reglementsVentes = s.docs.map(d => d.data()); }, e => console.error(e)));
+  ecoutes.push(onSnapshot(doc(db, "stls_facturation", "parametres"), s => { S.paramsVentes = (s.exists() && s.data().compta) || { prefixeClient: "411" }; }, e => console.error(e)));
+  const agences = (g.agenciesList || []).map(a => typeof a === "string" ? a : a && a.code).filter(Boolean), tous = {};
+  for(const a of agences){ try{ const sn = await getDoc(doc(db, "stls_depot", "agency_" + a)); ((sn.exists() && sn.data().clients) || []).forEach(c => { if(c && c.code) tous[c.code] = { code: c.code, nom: c.nom || c.name || c.code }; }); }catch(e){ console.warn("clients " + a, e.code); } }
+  S.clientsTous = Object.values(tous);
   render();
 }
 const errMsg = c => ({ "auth/invalid-credential": "E-mail ou mot de passe incorrect.", "auth/wrong-password": "E-mail ou mot de passe incorrect.", "auth/user-not-found": "Aucun compte avec cet e-mail.", "auth/too-many-requests": "Trop d'essais : réessaie dans quelques minutes." }[c] || "Connexion impossible (" + c + ").");
@@ -588,7 +825,7 @@ onAuthStateChanged(auth, user => {
   if(!user){ $("#login").hidden = false; $("#app").hidden = true; return; }
   $("#login").hidden = true; $("#app").hidden = false; $("#who").textContent = user.email; demarrer(user);
 });
-window.__compta = { S, analyser, ecrituresAchats, render };   // tests
+window.__compta = { S, analyser, ecrituresAchats, ecrituresBanque, proposer, lireReleve, render };   // tests
 </script>
 </body>
 </html>
